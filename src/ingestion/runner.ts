@@ -1,0 +1,652 @@
+import { Prisma, type PrismaClient } from "@prisma/client";
+import { ashbyAdapter } from "@/ingestion/adapters/ashby";
+import { greenhouseAdapter } from "@/ingestion/adapters/greenhouse";
+import { leverAdapter } from "@/ingestion/adapters/lever";
+import { normalizeRawJob } from "@/ingestion/normalizer";
+import type {
+  ATSAdapter,
+  JobSourceConfig,
+  NormalizedJobInput,
+  SupportedAtsProvider,
+} from "@/ingestion/types";
+import { logger } from "@/lib/logger";
+import { getPrisma } from "@/lib/prisma";
+
+const ADAPTERS: Record<SupportedAtsProvider, ATSAdapter> = {
+  GREENHOUSE: greenhouseAdapter,
+  LEVER: leverAdapter,
+  ASHBY: ashbyAdapter,
+};
+
+export interface ExistingJobRecord {
+  id: string;
+  jobSourceId: string;
+  externalId: string;
+  fingerprint: string;
+  contentHash: string;
+  status: "ACTIVE" | "EXPIRED" | "CLOSED";
+  missingRunCount: number;
+}
+
+export interface ConservativeClosurePlan {
+  incrementOnlyIds: string[];
+  closeIds: string[];
+}
+
+/**
+ * Conservative stale-job closure transition:
+ * - Never run this when the ATS API fetch failed.
+ * - Only mark an active job CLOSED when absent across 2 consecutive successful runs.
+ */
+export function computeConservativeClosureUpdates(
+  activeSourceJobs: Array<Pick<ExistingJobRecord, "id" | "status" | "missingRunCount">>,
+  seenJobIds: Set<string>,
+  consecutiveMissingThreshold = 2,
+): ConservativeClosurePlan {
+  const incrementOnlyIds: string[] = [];
+  const closeIds: string[] = [];
+
+  for (const job of activeSourceJobs) {
+    if (job.status !== "ACTIVE" || seenJobIds.has(job.id)) {
+      continue;
+    }
+
+    const nextMissingCount = job.missingRunCount + 1;
+    if (nextMissingCount >= consecutiveMissingThreshold) {
+      closeIds.push(job.id);
+    } else {
+      incrementOnlyIds.push(job.id);
+    }
+  }
+
+  return { incrementOnlyIds, closeIds };
+}
+
+export interface SourceIngestionResult {
+  sourceId: string;
+  companyName: string;
+  provider: SupportedAtsProvider;
+  boardIdentifier: string;
+  status: "SUCCEEDED" | "PARTIAL" | "FAILED";
+  jobsFetched: number;
+  jobsInserted: number;
+  jobsUpdated: number;
+  jobsClosed: number;
+  jobsFailed: number;
+  durationMs: number;
+  errorMessage: string | null;
+}
+
+export interface FullIngestionSummary {
+  triggerSource: string;
+  startedAt: string;
+  completedAt: string;
+  durationMs: number;
+  sourcesProcessed: number;
+  sourcesSucceeded: number;
+  sourcesFailed: number;
+  totalFetched: number;
+  totalInserted: number;
+  totalUpdated: number;
+  totalClosed: number;
+  totalFailed: number;
+  results: SourceIngestionResult[];
+}
+
+export interface IngestionRunnerOptions {
+  prisma?: PrismaClient;
+  adapters?: Partial<Record<SupportedAtsProvider, ATSAdapter>>;
+  triggerSource?: string;
+  sourceFilter?: { provider?: SupportedAtsProvider; boardIdentifier?: string };
+}
+
+function toSupportedProvider(provider: string): SupportedAtsProvider | null {
+  if (provider === "GREENHOUSE" || provider === "LEVER" || provider === "ASHBY") {
+    return provider;
+  }
+  return null;
+}
+
+/**
+ * Deduplicate normalized jobs within a single board response by both
+ * externalId and normalized fingerprint so bulk inserts never collide.
+ */
+export function deduplicateNormalizedBatch(jobs: NormalizedJobInput[]): NormalizedJobInput[] {
+  const seenExternal = new Set<string>();
+  const seenFingerprint = new Set<string>();
+  const unique: NormalizedJobInput[] = [];
+
+  for (const job of jobs) {
+    if (seenExternal.has(job.externalId) || seenFingerprint.has(job.fingerprint)) {
+      continue;
+    }
+    seenExternal.add(job.externalId);
+    seenFingerprint.add(job.fingerprint);
+    unique.push(job);
+  }
+
+  return unique;
+}
+
+/** Ingest and reconcile all jobs for a single verified JobSource. */
+export async function ingestSingleSource(
+  prisma: PrismaClient,
+  source: JobSourceConfig,
+  adapter: ATSAdapter,
+  triggerSource: string,
+): Promise<SourceIngestionResult> {
+  const startedAt = new Date();
+  const startedPerf = performance.now();
+
+  const runRecord = await prisma.ingestionRun.create({
+    data: {
+      jobSourceId: source.id,
+      provider: source.provider,
+      triggerSource,
+      status: "RUNNING",
+      startedAt,
+    },
+  });
+
+  let jobsFetched = 0;
+  let jobsInserted = 0;
+  let jobsUpdated = 0;
+  let jobsClosed = 0;
+  let jobsFailed = 0;
+
+  try {
+    const rawJobs = await adapter.fetchJobs(source);
+    jobsFetched = rawJobs.length;
+
+    const normalizedJobs: NormalizedJobInput[] = [];
+    for (const raw of rawJobs) {
+      try {
+        normalizedJobs.push(normalizeRawJob(raw, source.companyId));
+      } catch (err) {
+        jobsFailed += 1;
+        logger.warn("Failed to normalize raw ATS job", {
+          sourceId: source.id,
+          provider: source.provider,
+          boardIdentifier: source.boardIdentifier,
+          externalJobId: raw.externalJobId,
+          err,
+        });
+      }
+    }
+
+    const dedupedBatch = deduplicateNormalizedBatch(normalizedJobs);
+
+    // Load all existing company jobs once for fast O(1) primary + secondary dedup
+    const existingCompanyJobs = await prisma.job.findMany({
+      where: { companyId: source.companyId },
+      select: {
+        id: true,
+        jobSourceId: true,
+        externalId: true,
+        fingerprint: true,
+        contentHash: true,
+        status: true,
+        missingRunCount: true,
+      },
+    });
+
+    const bySourceExternal = new Map<string, ExistingJobRecord>();
+    const byFingerprint = new Map<string, ExistingJobRecord>();
+
+    for (const row of existingCompanyJobs) {
+      if (row.jobSourceId === source.id) {
+        bySourceExternal.set(row.externalId, row);
+      }
+      if (!byFingerprint.has(row.fingerprint) || row.jobSourceId === source.id) {
+        byFingerprint.set(row.fingerprint, row);
+      }
+    }
+
+    const toInsert: NormalizedJobInput[] = [];
+    const toTouchIds: string[] = [];
+    const toUpdate: Array<{ id: string; job: NormalizedJobInput }> = [];
+    const seenJobIds = new Set<string>();
+
+    for (const job of dedupedBatch) {
+      const existing =
+        bySourceExternal.get(job.externalId) ?? byFingerprint.get(job.fingerprint);
+
+      if (!existing) {
+        toInsert.push(job);
+        continue;
+      }
+
+      seenJobIds.add(existing.id);
+
+      const needsDataUpdate =
+        existing.contentHash !== job.contentHash ||
+        existing.status !== "ACTIVE" ||
+        existing.missingRunCount !== 0 ||
+        existing.jobSourceId !== source.id ||
+        existing.externalId !== job.externalId;
+
+      if (needsDataUpdate) {
+        toUpdate.push({ id: existing.id, job });
+      } else {
+        toTouchIds.push(existing.id);
+      }
+    }
+
+    // 1. Bulk insert brand new jobs + skills
+    if (toInsert.length > 0) {
+      const insertedRows = await prisma.job.createManyAndReturn({
+        data: toInsert.map((job) => ({
+          companyId: source.companyId,
+          jobSourceId: source.id,
+          externalId: job.externalId,
+          fingerprint: job.fingerprint,
+          title: job.title,
+          normalizedTitle: job.normalizedTitle,
+          department: job.department,
+          team: job.team,
+          office: job.office,
+          locationRaw: job.locationRaw,
+          city: job.city,
+          state: job.state,
+          country: job.country,
+          workMode: job.workMode,
+          employmentType: job.employmentType,
+          experienceMinYears: job.experienceMinYears,
+          experienceMaxYears: job.experienceMaxYears,
+          salaryMin: job.salaryMin,
+          salaryMax: job.salaryMax,
+          salaryMinInr: job.salaryMinInr,
+          salaryMaxInr: job.salaryMaxInr,
+          salaryCurrency: job.salaryCurrency,
+          salaryInterval: job.salaryInterval,
+          jobUrl: job.jobUrl,
+          applyUrl: job.applyUrl,
+          descriptionText: job.descriptionText,
+          status: "ACTIVE",
+          publishedAt: job.publishedAt,
+          firstSeenAt: startedAt,
+          lastSeenAt: startedAt,
+          lastVerifiedAt: startedAt,
+          missingRunCount: 0,
+          contentHash: job.contentHash,
+        })),
+        select: { id: true, externalId: true },
+        skipDuplicates: true,
+      });
+
+      jobsInserted = insertedRows.length;
+      const insertedIdByExternal = new Map(insertedRows.map((r) => [r.externalId, r.id]));
+
+      const newSkillRows = toInsert.flatMap((job) => {
+        const jobId = insertedIdByExternal.get(job.externalId);
+        if (!jobId) return [];
+        seenJobIds.add(jobId);
+        return job.skills.map((skill) => ({
+          jobId,
+          skillName: skill.skillName,
+          normalizedSkill: skill.normalizedSkill,
+          category: skill.category,
+          isRequired: skill.isRequired,
+          weight: skill.weight,
+        }));
+      });
+
+      if (newSkillRows.length > 0) {
+        await prisma.jobSkill.createMany({
+          data: newSkillRows,
+          skipDuplicates: true,
+        });
+      }
+    }
+
+    // 2. Bulk touch unchanged active jobs
+    if (toTouchIds.length > 0) {
+      await prisma.job.updateMany({
+        where: { id: { in: toTouchIds } },
+        data: {
+          lastSeenAt: startedAt,
+          lastVerifiedAt: startedAt,
+        },
+      });
+    }
+
+    // 3. Update changed or reopened jobs
+    for (const item of toUpdate) {
+      await prisma.job.update({
+        where: { id: item.id },
+        data: {
+          jobSourceId: source.id,
+          externalId: item.job.externalId,
+          fingerprint: item.job.fingerprint,
+          title: item.job.title,
+          normalizedTitle: item.job.normalizedTitle,
+          department: item.job.department,
+          team: item.job.team,
+          office: item.job.office,
+          locationRaw: item.job.locationRaw,
+          city: item.job.city,
+          state: item.job.state,
+          country: item.job.country,
+          workMode: item.job.workMode,
+          employmentType: item.job.employmentType,
+          experienceMinYears: item.job.experienceMinYears,
+          experienceMaxYears: item.job.experienceMaxYears,
+          salaryMin: item.job.salaryMin,
+          salaryMax: item.job.salaryMax,
+          salaryMinInr: item.job.salaryMinInr,
+          salaryMaxInr: item.job.salaryMaxInr,
+          salaryCurrency: item.job.salaryCurrency,
+          salaryInterval: item.job.salaryInterval,
+          jobUrl: item.job.jobUrl,
+          applyUrl: item.job.applyUrl,
+          descriptionText: item.job.descriptionText,
+          status: "ACTIVE",
+          publishedAt: item.job.publishedAt,
+          lastSeenAt: startedAt,
+          lastVerifiedAt: startedAt,
+          missingRunCount: 0,
+          contentHash: item.job.contentHash,
+        },
+      });
+
+      await prisma.jobSkill.deleteMany({ where: { jobId: item.id } });
+      if (item.job.skills.length > 0) {
+        await prisma.jobSkill.createMany({
+          data: item.job.skills.map((skill) => ({
+            jobId: item.id,
+            skillName: skill.skillName,
+            normalizedSkill: skill.normalizedSkill,
+            category: skill.category,
+            isRequired: skill.isRequired,
+            weight: skill.weight,
+          })),
+          skipDuplicates: true,
+        });
+      }
+      jobsUpdated += 1;
+    }
+
+    // 4. Conservative stale-job closure (ONLY reached when adapter fetch succeeded)
+    const activeJobsForSource = existingCompanyJobs.filter(
+      (row) => row.jobSourceId === source.id && row.status === "ACTIVE",
+    );
+    const closurePlan = computeConservativeClosureUpdates(activeJobsForSource, seenJobIds);
+
+    if (closurePlan.incrementOnlyIds.length > 0) {
+      await prisma.job.updateMany({
+        where: { id: { in: closurePlan.incrementOnlyIds } },
+        data: { missingRunCount: { increment: 1 } },
+      });
+    }
+
+    if (closurePlan.closeIds.length > 0) {
+      await prisma.job.updateMany({
+        where: { id: { in: closurePlan.closeIds } },
+        data: {
+          status: "CLOSED",
+          missingRunCount: { increment: 1 },
+        },
+      });
+      jobsClosed = closurePlan.closeIds.length;
+    }
+
+    const completedAt = new Date();
+    const durationMs = Math.round(performance.now() - startedPerf);
+    const runStatus = jobsFailed > 0 ? "PARTIAL" : "SUCCEEDED";
+
+    await prisma.ingestionRun.update({
+      where: { id: runRecord.id },
+      data: {
+        status: runStatus,
+        jobsFetched,
+        jobsInserted,
+        jobsUpdated,
+        jobsClosed,
+        jobsFailed,
+        durationMs,
+        completedAt,
+      },
+    });
+
+    await prisma.jobSource.update({
+      where: { id: source.id },
+      data: {
+        lastSyncedAt: completedAt,
+        consecutiveFailures: 0,
+        lastError: null,
+      },
+    });
+
+    return {
+      sourceId: source.id,
+      companyName: source.companyName,
+      provider: source.provider,
+      boardIdentifier: source.boardIdentifier,
+      status: runStatus,
+      jobsFetched,
+      jobsInserted,
+      jobsUpdated,
+      jobsClosed,
+      jobsFailed,
+      durationMs,
+      errorMessage: null,
+    };
+  } catch (error) {
+    // API or transaction error: NEVER close active jobs for this source
+    const completedAt = new Date();
+    const durationMs = Math.round(performance.now() - startedPerf);
+    const errorMessage = error instanceof Error ? error.message : String(error);
+
+    await prisma.ingestionRun.update({
+      where: { id: runRecord.id },
+      data: {
+        status: "FAILED",
+        jobsFetched,
+        jobsInserted,
+        jobsUpdated,
+        jobsClosed: 0,
+        jobsFailed,
+        durationMs,
+        errorMessage,
+        completedAt,
+      },
+    });
+
+    await prisma.jobSource.update({
+      where: { id: source.id },
+      data: {
+        consecutiveFailures: { increment: 1 },
+        lastError: errorMessage,
+      },
+    });
+
+    logger.error("ATS source ingestion failed; active jobs preserved", {
+      sourceId: source.id,
+      provider: source.provider,
+      boardIdentifier: source.boardIdentifier,
+      err: error,
+    });
+
+    return {
+      sourceId: source.id,
+      companyName: source.companyName,
+      provider: source.provider,
+      boardIdentifier: source.boardIdentifier,
+      status: "FAILED",
+      jobsFetched,
+      jobsInserted,
+      jobsUpdated,
+      jobsClosed: 0,
+      jobsFailed,
+      durationMs,
+      errorMessage,
+    };
+  }
+}
+
+/** Record an aggregate job snapshot in `job_snapshots` for historical trend analytics. */
+export async function recordAggregateSnapshot(
+  prisma: PrismaClient,
+  jobsClosedInRun: number,
+): Promise<void> {
+  const now = new Date();
+  const snapshotDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+
+  const [
+    totalActiveJobs,
+    indiaJobs,
+    workModeGroups,
+    jobsWithSalary,
+    topSkillGroups,
+    cityGroups,
+  ] = await Promise.all([
+    prisma.job.count({ where: { status: "ACTIVE" } }),
+    prisma.job.count({ where: { status: "ACTIVE", country: "India" } }),
+    prisma.job.groupBy({
+      by: ["workMode"],
+      where: { status: "ACTIVE" },
+      _count: { _all: true },
+    }),
+    prisma.job.count({
+      where: {
+        status: "ACTIVE",
+        OR: [{ salaryMin: { not: null } }, { salaryMax: { not: null } }],
+      },
+    }),
+    prisma.jobSkill.groupBy({
+      by: ["skillName"],
+      where: { job: { status: "ACTIVE" } },
+      _count: { _all: true },
+      orderBy: { _count: { skillName: "desc" } },
+      take: 15,
+    }),
+    prisma.job.groupBy({
+      by: ["city"],
+      where: { status: "ACTIVE", country: "India", city: { not: null } },
+      _count: { _all: true },
+      orderBy: { _count: { city: "desc" } },
+      take: 12,
+    }),
+  ]);
+
+  const modeCounts = new Map(workModeGroups.map((g) => [g.workMode, g._count._all]));
+  const cityBreakdown: Record<string, number> = {};
+  for (const row of cityGroups) {
+    if (row.city) {
+      cityBreakdown[row.city] = row._count._all;
+    }
+  }
+
+  const topSkills: Prisma.InputJsonValue = topSkillGroups.map((row) => ({
+    skill: row.skillName,
+    count: row._count._all,
+  }));
+
+  await prisma.jobSnapshot.create({
+    data: {
+      snapshotDate,
+      totalActiveJobs,
+      indiaJobs,
+      remoteJobs: modeCounts.get("REMOTE") ?? 0,
+      hybridJobs: modeCounts.get("HYBRID") ?? 0,
+      onsiteJobs: modeCounts.get("ONSITE") ?? 0,
+      unknownModeJobs:
+        (modeCounts.get("UNKNOWN") ?? 0) + (modeCounts.get("UNSPECIFIED") ?? 0),
+      jobsWithSalary,
+      jobsClosed: jobsClosedInRun,
+      topSkills,
+      cityBreakdown,
+      capturedAt: now,
+    },
+  });
+}
+
+/** Execute ATS ingestion across all active verified job sources. */
+export async function runAllIngestion(
+  options: IngestionRunnerOptions = {},
+): Promise<FullIngestionSummary> {
+  const prisma = options.prisma ?? getPrisma();
+  const adapters = { ...ADAPTERS, ...options.adapters };
+  const triggerSource = options.triggerSource ?? "cli";
+  const startedAt = new Date();
+  const startedPerf = performance.now();
+
+  const sources = await prisma.jobSource.findMany({
+    where: {
+      isActive: true,
+      verificationStatus: "VERIFIED",
+      ...(options.sourceFilter?.provider ? { provider: options.sourceFilter.provider } : {}),
+      ...(options.sourceFilter?.boardIdentifier
+        ? { boardIdentifier: options.sourceFilter.boardIdentifier }
+        : {}),
+    },
+    include: {
+      company: {
+        select: { id: true, name: true, careersUrl: true },
+      },
+    },
+    orderBy: [{ provider: "asc" }, { boardIdentifier: "asc" }],
+  });
+
+  const results: SourceIngestionResult[] = [];
+  for (const source of sources) {
+    const provider = toSupportedProvider(source.provider);
+    if (!provider) {
+      continue;
+    }
+    const adapter = adapters[provider];
+    if (!adapter) {
+      continue;
+    }
+
+    const result = await ingestSingleSource(
+      prisma,
+      {
+        id: source.id,
+        companyId: source.companyId,
+        companyName: source.company.name,
+        provider,
+        boardIdentifier: source.boardIdentifier,
+        feedUrl: source.feedUrl,
+        careersUrl: source.company.careersUrl,
+      },
+      adapter,
+      triggerSource,
+    );
+    results.push(result);
+  }
+
+  const totalClosed = results.reduce((sum, r) => sum + r.jobsClosed, 0);
+  await recordAggregateSnapshot(prisma, totalClosed);
+
+  const completedAt = new Date();
+  const summary: FullIngestionSummary = {
+    triggerSource,
+    startedAt: startedAt.toISOString(),
+    completedAt: completedAt.toISOString(),
+    durationMs: Math.round(performance.now() - startedPerf),
+    sourcesProcessed: results.length,
+    sourcesSucceeded: results.filter((r) => r.status !== "FAILED").length,
+    sourcesFailed: results.filter((r) => r.status === "FAILED").length,
+    totalFetched: results.reduce((sum, r) => sum + r.jobsFetched, 0),
+    totalInserted: results.reduce((sum, r) => sum + r.jobsInserted, 0),
+    totalUpdated: results.reduce((sum, r) => sum + r.jobsUpdated, 0),
+    totalClosed,
+    totalFailed: results.reduce((sum, r) => sum + r.jobsFailed, 0),
+    results,
+  };
+
+  logger.info("ATS ingestion pipeline completed", {
+    triggerSource,
+    sourcesProcessed: summary.sourcesProcessed,
+    sourcesSucceeded: summary.sourcesSucceeded,
+    sourcesFailed: summary.sourcesFailed,
+    totalFetched: summary.totalFetched,
+    totalInserted: summary.totalInserted,
+    totalUpdated: summary.totalUpdated,
+    totalClosed: summary.totalClosed,
+    durationMs: summary.durationMs,
+  });
+
+  return summary;
+}
