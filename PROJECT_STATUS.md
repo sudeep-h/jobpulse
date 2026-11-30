@@ -1,6 +1,6 @@
 # JobPulse — Project Status
 
-**Branch:** `feat/job-discovery-ui` (Job Discovery, Company Intelligence & Material Design 3 UI)  
+**Branch:** `feat/google-oauth-auth` (Auth.js v5 Google OAuth, Ownership Guards & User Profiles)  
 **Last Updated:** 2026-12-01
 
 ---
@@ -105,8 +105,8 @@ jobpulse/
 | Milestone | Name | Scope & Deliverables | Status |
 | :--- | :--- | :--- | :--- |
 | **M1** | **Foundation & Governance** | Next.js App Router + TS + Tailwind scaffold, Git branch `feat/milestone-1-foundation`, `AGENTS.md`, `PROJECT_STATUS.md`, `.env.example`, 16-table Prisma schema, `env.ts`, `logger.ts`, `errors.ts`, `prisma.ts`, and `/api/health`. | **Completed** |
-| **M2** | **Database Migrations & Reference Seed (Neon + Prisma)** | Run initial Prisma migration against Neon PostgreSQL and create separate `prisma/seed.ts` for verified ATS sources/skills without mixing seed data into migrations. | Pending |
-| **M3** | **Authentication & Ownership Enforcement (Auth.js v5)** | Integrate Auth.js v5 with Google OAuth, protected routes/middleware, and reusable server-side ownership guards for every private resource. | Pending |
+| **M2** | **Database Migrations & Reference Seed (Neon + Prisma)** | Run Prisma migrations (`init`, `ats_ingestion_schema`, `add_auth_tables`) against Neon PostgreSQL and keep `prisma/seed-sources.ts` strictly separate from migrations. | **Completed** |
+| **M3** | **Authentication & Ownership Enforcement (Auth.js v5)** | Integrate Edge-safe Auth.js v5 (`next-auth@beta`) with Google OAuth + `@auth/prisma-adapter`, `src/middleware.ts` route protection, `requireSession`/`assertOwnership`/`sanitizeCallbackUrl`, `/signin`, navbar account menu, and `/api/profile` + `/profile`. | **Completed** |
 | **M4** | **ATS Job Ingestion Pipeline & GitHub Actions** | Build public ATS connectors (Greenhouse, Lever, Ashby), India-first location/city/skill normalization, idempotent deduplication, conservative 2-run closure, `job_snapshots`, `/api/cron/ingest`, `.github/workflows/ingest-jobs.yml`, and live Neon DB ingestion across 14 verified boards. | **Completed** |
 | **M5** | **Job Discovery UI & Company Intelligence** | Material Design 3 UI shell (`/`), URL-driven `/jobs` search & multi-filter discovery with facets/sorting/pagination, `/jobs/[id]` detail page, `/companies` & `/companies/[slug]` intelligence pages, and `/api/jobs`, `/api/jobs/[id]`, `/api/companies`, `/api/companies/[slug]`. | **Completed** |
 | **M6** | **Private Resume Storage & Parsing (Cloudflare R2)** | Implement R2 presigned upload/download URLs with strict ownership checks, resume version persistence, and deterministic text/skill extraction. | Pending |

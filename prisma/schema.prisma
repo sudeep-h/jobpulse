@@ -112,6 +112,8 @@ model User {
   createdAt     DateTime  @default(now()) @map("created_at")
   updatedAt     DateTime  @updatedAt @map("updated_at")
 
+  accounts         Account[]
+  sessions         Session[]
   profile          UserProfile?
   resumes          Resume[]
   savedJobs        SavedJob[]
@@ -121,22 +123,72 @@ model User {
   @@map("users")
 }
 
+model Account {
+  id                String  @id @default(cuid())
+  userId            String  @map("user_id")
+  type              String
+  provider          String
+  providerAccountId String  @map("provider_account_id")
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique @map("session_token")
+  userId       String   @map("user_id")
+  expires      DateTime
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
 model UserProfile {
-  id                 String   @id @default(cuid())
-  userId             String   @unique @map("user_id")
+  id                 String     @id @default(cuid())
+  userId             String     @unique @map("user_id")
   headline           String?
-  targetRole         String?  @map("target_role")
-  currentCity        String?  @map("current_city")
-  preferredLocations String[] @default([]) @map("preferred_locations")
-  preferredWorkMode  WorkMode @default(UNKNOWN) @map("preferred_work_mode")
-  yearsOfExperience  Float?   @map("years_of_experience")
-  noticePeriodDays   Int?     @map("notice_period_days")
-  expectedSalaryInr  Int?     @map("expected_salary_inr")
-  linkedinUrl        String?  @map("linkedin_url")
-  githubUrl          String?  @map("github_url")
-  portfolioUrl       String?  @map("portfolio_url")
-  createdAt          DateTime @default(now()) @map("created_at")
-  updatedAt          DateTime @updatedAt @map("updated_at")
+  targetRole         String?    @map("target_role")
+  targetRoles        String[]   @default([]) @map("target_roles")
+  currentCity        String?    @map("current_city")
+  preferredLocations String[]   @default([]) @map("preferred_locations")
+  preferredWorkMode  WorkMode   @default(UNKNOWN) @map("preferred_work_mode")
+  preferredWorkModes WorkMode[] @default([]) @map("preferred_work_modes")
+  yearsOfExperience  Float?     @map("years_of_experience")
+  noticePeriodDays   Int?       @map("notice_period_days")
+  expectedSalaryInr  Int?       @map("expected_salary_inr")
+  linkedinUrl        String?    @map("linkedin_url")
+  githubUrl          String?    @map("github_url")
+  portfolioUrl       String?    @map("portfolio_url")
+  createdAt          DateTime   @default(now()) @map("created_at")
+  updatedAt          DateTime   @updatedAt @map("updated_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 

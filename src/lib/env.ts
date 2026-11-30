@@ -14,6 +14,11 @@ const optionalNonEmptyString = z.preprocess(
   z.string().trim().min(1).optional(),
 );
 
+const optionalUrl = z.preprocess(
+  (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+  z.url("AUTH_URL must be a valid URL").optional(),
+);
+
 /** Schema for Neon PostgreSQL connection variables. */
 export const databaseEnvSchema = z.object({
   DATABASE_URL: postgresUrlSchema,
@@ -23,7 +28,7 @@ export const databaseEnvSchema = z.object({
 /** Schema for Auth.js v5 and Google OAuth variables. */
 export const authEnvSchema = z.object({
   AUTH_SECRET: z.string().trim().min(16, "AUTH_SECRET must be at least 16 characters"),
-  AUTH_URL: z.url("AUTH_URL must be a valid URL").optional(),
+  AUTH_URL: optionalUrl,
   AUTH_GOOGLE_ID: z.string().trim().min(1, "AUTH_GOOGLE_ID is required"),
   AUTH_GOOGLE_SECRET: z.string().trim().min(1, "AUTH_GOOGLE_SECRET is required"),
 });
@@ -113,6 +118,11 @@ export function getDatabaseEnv(source: NodeJS.ProcessEnv = process.env): Databas
 /** Validate and return Auth.js + Google OAuth environment variables. */
 export function getAuthEnv(source: NodeJS.ProcessEnv = process.env): AuthEnv {
   return parseSection(authEnvSchema, source, "auth");
+}
+
+/** Non-throwing check indicating whether Auth.js + Google OAuth env vars are configured. */
+export function isAuthConfigured(source: NodeJS.ProcessEnv = process.env): boolean {
+  return authEnvSchema.safeParse(source).success;
 }
 
 /** Validate and return Cloudflare R2 environment variables. */
