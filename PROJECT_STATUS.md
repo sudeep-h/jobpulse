@@ -1,7 +1,7 @@
 # JobPulse — Project Status
 
-**Branch:** `feat/ats-job-ingestion` (ATS Job Ingestion Pipeline & Live Discovery)  
-**Last Updated:** 2026-11-30
+**Branch:** `feat/job-discovery-ui` (Job Discovery, Company Intelligence & Material Design 3 UI)  
+**Last Updated:** 2026-12-01
 
 ---
 
@@ -108,7 +108,7 @@ jobpulse/
 | **M2** | **Database Migrations & Reference Seed (Neon + Prisma)** | Run initial Prisma migration against Neon PostgreSQL and create separate `prisma/seed.ts` for verified ATS sources/skills without mixing seed data into migrations. | Pending |
 | **M3** | **Authentication & Ownership Enforcement (Auth.js v5)** | Integrate Auth.js v5 with Google OAuth, protected routes/middleware, and reusable server-side ownership guards for every private resource. | Pending |
 | **M4** | **ATS Job Ingestion Pipeline & GitHub Actions** | Build public ATS connectors (Greenhouse, Lever, Ashby), India-first location/city/skill normalization, idempotent deduplication, conservative 2-run closure, `job_snapshots`, `/api/cron/ingest`, `.github/workflows/ingest-jobs.yml`, and live Neon DB ingestion across 14 verified boards. | **Completed** |
-| **M5** | **Job Discovery UI & TanStack Query Layer** | Implement `/jobs` discovery feed with search, city/work-mode/experience/skill filters, pagination, job detail view, and TanStack Query hooks. | Pending |
+| **M5** | **Job Discovery UI & Company Intelligence** | Material Design 3 UI shell (`/`), URL-driven `/jobs` search & multi-filter discovery with facets/sorting/pagination, `/jobs/[id]` detail page, `/companies` & `/companies/[slug]` intelligence pages, and `/api/jobs`, `/api/jobs/[id]`, `/api/companies`, `/api/companies/[slug]`. | **Completed** |
 | **M6** | **Private Resume Storage & Parsing (Cloudflare R2)** | Implement R2 presigned upload/download URLs with strict ownership checks, resume version persistence, and deterministic text/skill extraction. | Pending |
 | **M7** | **Deterministic Resume Matching Engine** | Build transparent, reproducible scoring (`matchedSkills`, `missingSkills`, experience/title alignment, weighted breakdown) with zero fabricated scores and unit tests. | Pending |
 | **M8** | **India-First Market Intelligence Dashboards** | Build `/insights` analytics views backed strictly by ingested ATS data (city hubs, top skills, role trends, disclosed compensation stats) using Recharts. | Pending |

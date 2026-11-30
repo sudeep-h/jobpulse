@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { Footer } from "@/components/layout/footer";
+import { Navbar } from "@/components/layout/navbar";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -13,9 +15,12 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "JobPulse — India-First IT Job Market Intelligence",
+  title: {
+    default: "JobPulse — India-First IT Job Market Intelligence",
+    template: "%s | JobPulse",
+  },
   description:
-    "Verified ATS job discovery, deterministic resume matching, and India IT hiring insights.",
+    "Live verified ATS job discovery, company hiring intelligence, and deterministic skill insights across India IT hubs and remote teams.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -24,7 +29,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col bg-[#F8F9FA] text-[#202124]">
+        <Navbar />
+        <div className="flex-1">{children}</div>
+        <Footer />
+      </body>
     </html>
   );
 }
