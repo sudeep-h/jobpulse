@@ -1,0 +1,294 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { connection } from "next/server";
+import { Suspense } from "react";
+import { JobCard } from "@/components/jobs/job-card";
+import { DetailPageSkeleton } from "@/components/ui/m3-skeletons";
+import {
+  formatDisclosedSalary,
+  formatEmploymentType,
+  formatExperienceRange,
+  formatJobLocation,
+  formatPostedDate,
+  formatProviderLabel,
+  formatRelativeFreshness,
+  formatWorkModeLabel,
+  resolveApplyAction,
+} from "@/lib/format";
+import { getJobDetailById } from "@/lib/jobs-query";
+
+type JobPageProps = {
+  params: Promise<{ id: string }>;
+};
+
+export async function generateMetadata({ params }: JobPageProps): Promise<Metadata> {
+  const { id } = await params;
+  const job = await getJobDetailById(id);
+
+  if (!job) {
+    return {
+      title: "Job Not Found",
+      description: "The requested ATS job listing could not be found.",
+    };
+  }
+
+  const location = formatJobLocation(job);
+  return {
+    title: `${job.title} at ${job.company.name}`,
+    description: `${job.title} (${formatWorkModeLabel(job.workMode)}) at ${job.company.name} in ${location}. Sourced via ${formatProviderLabel(job.source.provider)}.`,
+  };
+}
+
+function DescriptionBlocks({ text }: { text: string }) {
+  if (!text.trim()) {
+    return (
+      <p className="text-sm text-[#5F6368]">
+        No full description text was provided by the ATS feed. Use the apply link above to view the
+        original posting.
+      </p>
+    );
+  }
+
+  const blocks = text
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+
+  return (
+    <div className="space-y-4 text-sm leading-relaxed text-[#202124]">
+      {blocks.map((block, index) => {
+        const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
+        const bulletLines = lines.filter((l) => l.startsWith("- ") || l.startsWith("* "));
+
+        if (bulletLines.length > 0 && bulletLines.length === lines.length) {
+          return (
+            <ul key={index} className="list-disc space-y-1.5 pl-5 text-[#3C4043]">
+              {lines.map((line, lineIdx) => (
+                <li key={lineIdx}>{line.replace(/^[-*]\s+/, "")}</li>
+              ))}
+            </ul>
+          );
+        }
+
+        return (
+          <div key={index} className="space-y-1.5">
+            {lines.map((line, lineIdx) => (
+              <p key={lineIdx} className="whitespace-pre-line text-[#3C4043]">
+                {line}
+              </p>
+            ))}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+async function JobDetailContent({ paramsPromise }: { paramsPromise: Promise<{ id: string }> }) {
+  await connection();
+  const { id } = await paramsPromise;
+  const job = await getJobDetailById(id);
+
+  if (!job) {
+    notFound();
+  }
+
+  const location = formatJobLocation({
+    city: job.city,
+    country: job.country,
+    locationRaw: job.locationRaw,
+  });
+  const salaryLabel = formatDisclosedSalary(job);
+  const experienceLabel = formatExperienceRange(
+    job.experienceMinYears,
+    job.experienceMaxYears,
+  );
+  const postedLabel = formatPostedDate(job.publishedAt);
+  const verifiedFreshness = formatRelativeFreshness(job.lastVerifiedAt ?? job.lastSeenAt);
+  const applyAction = resolveApplyAction({
+    applyUrl: job.applyUrl,
+    jobUrl: job.jobUrl,
+    companyCareersUrl: job.company.careersUrl,
+  });
+
+  return (
+    <div className="space-y-6">
+      <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs text-[#5F6368]">
+        <Link href="/jobs" className="hover:text-[#1A73E8]">
+          Jobs
+        </Link>
+        <span>/</span>
+        <Link href={`/companies/${job.company.slug}`} className="hover:text-[#1A73E8]">
+          {job.company.name}
+        </Link>
+        <span>/</span>
+        <span className="truncate text-[#202124]">{job.title}</span>
+      </nav>
+
+      {/* Header Card */}
+      <section className="rounded-2xl border border-[#DADCE0] bg-white p-6 sm:p-8">
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href={`/companies/${job.company.slug}`}
+                className="text-sm font-semibold text-[#1A73E8] hover:underline"
+              >
+                {job.company.name}
+              </Link>
+              <span className="rounded-full bg-[#E8F0FE] px-3 py-0.5 text-xs font-medium text-[#1967D2]">
+                {formatProviderLabel(job.source.provider)}
+              </span>
+              <span className="rounded-full bg-[#F1F3F4] px-3 py-0.5 text-xs font-medium text-[#3C4043]">
+                {formatWorkModeLabel(job.workMode)}
+              </span>
+              <span className="rounded-full bg-[#E6F4EA] px-3 py-0.5 text-xs font-medium text-[#137333]">
+                {verifiedFreshness}
+              </span>
+            </div>
+
+            <h1 className="text-2xl font-semibold tracking-tight text-[#202124] sm:text-3xl">
+              {job.title}
+            </h1>
+
+            <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm text-[#5F6368]">
+              <span>{location}</span>
+              <span>· {formatEmploymentType(job.employmentType)}</span>
+              {job.department && <span>· {job.department}</span>}
+              {experienceLabel && <span>· {experienceLabel} experience</span>}
+              {salaryLabel && <span className="font-medium text-[#137333]">· {salaryLabel}</span>}
+            </div>
+
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#5F6368]">
+              <span>{postedLabel ? `Posted ${postedLabel}` : "Posted date not disclosed"}</span>
+              <span>· First seen {formatPostedDate(job.firstSeenAt)}</span>
+              {job.lastVerifiedAt && (
+                <span>· Last verified {formatPostedDate(job.lastVerifiedAt)}</span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-3 shrink-0">
+            {applyAction && (
+              <a
+                href={applyAction.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center rounded-full bg-[#1A73E8] px-6 py-2.5 text-sm font-medium text-white shadow-xs transition-colors hover:bg-[#1557B0]"
+              >
+                {applyAction.label} ↗
+              </a>
+            )}
+            <Link
+              href={`/companies/${job.company.slug}`}
+              className="inline-flex items-center justify-center rounded-full border border-[#DADCE0] bg-white px-5 py-2.5 text-sm font-medium text-[#202124] transition-colors hover:bg-[#F1F3F4]"
+            >
+              Company Profile
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        {/* Main Description */}
+        <section className="rounded-2xl border border-[#DADCE0] bg-white p-6 sm:p-8 lg:col-span-2">
+          <h2 className="mb-4 text-lg font-semibold text-[#202124]">Role Description</h2>
+          <DescriptionBlocks text={job.descriptionText} />
+        </section>
+
+        {/* Sidebar: Skills & Source Attribution */}
+        <aside className="space-y-6">
+          <div className="rounded-2xl border border-[#DADCE0] bg-white p-6">
+            <h2 className="text-sm font-semibold text-[#202124]">Extracted Skills</h2>
+            {job.skills.length === 0 ? (
+              <p className="mt-2 text-xs text-[#5F6368]">
+                No standardized IT skills matched from the description text.
+              </p>
+            ) : (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {job.skills.map((skill) => (
+                  <Link
+                    key={skill.normalizedSkill}
+                    href={`/jobs?skill=${encodeURIComponent(skill.skillName)}`}
+                    className="inline-flex items-center rounded-full bg-[#E8F0FE] px-3 py-1 text-xs font-medium text-[#1967D2] transition-colors hover:bg-[#D2E3FC]"
+                  >
+                    {skill.skillName}
+                  </Link>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-2xl border border-[#DADCE0] bg-white p-6 space-y-3">
+            <h2 className="text-sm font-semibold text-[#202124]">ATS Source Attribution</h2>
+            <dl className="space-y-2 text-xs">
+              <div className="flex justify-between gap-2">
+                <dt className="text-[#5F6368]">Provider</dt>
+                <dd className="font-medium text-[#202124]">
+                  {formatProviderLabel(job.source.provider)}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-[#5F6368]">Board</dt>
+                <dd className="font-mono text-[#202124]">{job.source.boardIdentifier}</dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-[#5F6368]">Verification</dt>
+                <dd className="font-medium text-[#137333]">{job.source.verificationStatus}</dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-[#5F6368]">Status</dt>
+                <dd className="font-medium text-[#202124]">{job.status}</dd>
+              </div>
+              {job.jobUrl && (
+                <div className="pt-2 border-t border-[#DADCE0]">
+                  <a
+                    href={job.jobUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[#1A73E8] hover:underline"
+                  >
+                    View original ATS posting ↗
+                  </a>
+                </div>
+              )}
+            </dl>
+          </div>
+        </aside>
+      </div>
+
+      {/* More Openings at Company */}
+      {job.relatedJobs.length > 0 && (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-semibold text-[#202124]">
+              More openings at {job.company.name}
+            </h2>
+            <Link
+              href={`/companies/${job.company.slug}`}
+              className="text-xs font-medium text-[#1A73E8] hover:underline"
+            >
+              View all openings →
+            </Link>
+          </div>
+          <div className="space-y-3">
+            {job.relatedJobs.map((related) => (
+              <JobCard key={related.id} job={related} />
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+export default function JobDetailPage({ params }: JobPageProps) {
+  return (
+    <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
+      <Suspense fallback={<DetailPageSkeleton />}>
+        <JobDetailContent paramsPromise={params} />
+      </Suspense>
+    </main>
+  );
+}
