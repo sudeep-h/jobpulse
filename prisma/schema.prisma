@@ -1,0 +1,462 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ============================================================================
+// Enums
+// ============================================================================
+
+enum WorkMode {
+  ONSITE
+  HYBRID
+  REMOTE
+  UNSPECIFIED
+}
+
+enum EmploymentType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  INTERNSHIP
+  FREELANCE
+  UNSPECIFIED
+}
+
+enum AtsProvider {
+  GREENHOUSE
+  LEVER
+  ASHBY
+  WORKDAY
+  SMARTRECRUITERS
+  ADZUNA
+  CUSTOM
+}
+
+enum IngestionStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  PARTIAL
+  FAILED
+}
+
+enum JobStatus {
+  ACTIVE
+  EXPIRED
+  CLOSED
+}
+
+enum ApplicationStatus {
+  SAVED
+  APPLIED
+  SCREENING
+  INTERVIEWING
+  OFFER
+  REJECTED
+  WITHDRAWN
+}
+
+enum RoadmapStatus {
+  DRAFT
+  ACTIVE
+  COMPLETED
+  ARCHIVED
+}
+
+enum RoadmapItemStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+  SKIPPED
+}
+
+enum SkillProficiency {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+  EXPERT
+}
+
+// ============================================================================
+// 1-5: Users, Profiles, Resumes, Versions, Skills
+// ============================================================================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String?
+  image         String?
+  emailVerified DateTime? @map("email_verified")
+  role          String    @default("USER")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  profile          UserProfile?
+  resumes          Resume[]
+  savedJobs        SavedJob[]
+  applications     Application[]
+  learningRoadmaps LearningRoadmap[]
+
+  @@map("users")
+}
+
+model UserProfile {
+  id                  String   @id @default(cuid())
+  userId              String   @unique @map("user_id")
+  headline            String?
+  targetRole          String?  @map("target_role")
+  currentCity         String?  @map("current_city")
+  preferredLocations  String[] @default([]) @map("preferred_locations")
+  preferredWorkMode   WorkMode @default(UNSPECIFIED) @map("preferred_work_mode")
+  yearsOfExperience   Float?   @map("years_of_experience")
+  noticePeriodDays    Int?     @map("notice_period_days")
+  expectedSalaryInr   Int?     @map("expected_salary_inr")
+  linkedinUrl         String?  @map("linkedin_url")
+  githubUrl           String?  @map("github_url")
+  portfolioUrl        String?  @map("portfolio_url")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([preferredWorkMode])
+  @@map("user_profiles")
+}
+
+model Resume {
+  id               String   @id @default(cuid())
+  userId           String   @map("user_id")
+  title            String
+  isPrimary        Boolean  @default(false) @map("is_primary")
+  currentVersionId String?  @map("current_version_id")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  versions         ResumeVersion[]
+  applications     Application[]
+  learningRoadmaps LearningRoadmap[]
+
+  @@unique([userId, title])
+  @@index([userId])
+  @@map("resumes")
+}
+
+model ResumeVersion {
+  id                   String    @id @default(cuid())
+  resumeId             String    @map("resume_id")
+  userId               String    @map("user_id")
+  versionNumber        Int       @map("version_number")
+  fileName             String    @map("file_name")
+  mimeType             String    @map("mime_type")
+  fileSizeBytes        Int       @map("file_size_bytes")
+  r2ObjectKey          String    @unique @map("r2_object_key")
+  checksumSha256       String    @map("checksum_sha256")
+  extractedText        String?   @db.Text @map("extracted_text")
+  totalExperienceYears Float?    @map("total_experience_years")
+  parsedAt             DateTime? @map("parsed_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
+
+  resume       Resume        @relation(fields: [resumeId], references: [id], onDelete: Cascade)
+  skills       ResumeSkill[]
+  applications Application[]
+
+  @@unique([resumeId, versionNumber])
+  @@index([resumeId])
+  @@index([userId])
+  @@map("resume_versions")
+}
+
+model ResumeSkill {
+  id              String           @id @default(cuid())
+  resumeVersionId String           @map("resume_version_id")
+  userId          String           @map("user_id")
+  skillName       String           @map("skill_name")
+  normalizedSkill String           @map("normalized_skill")
+  category        String?
+  proficiency     SkillProficiency @default(INTERMEDIATE)
+  yearsUsed       Float?           @map("years_used")
+  createdAt       DateTime         @default(now()) @map("created_at")
+
+  resumeVersion ResumeVersion @relation(fields: [resumeVersionId], references: [id], onDelete: Cascade)
+
+  @@unique([resumeVersionId, normalizedSkill])
+  @@index([normalizedSkill])
+  @@index([userId])
+  @@map("resume_skills")
+}
+
+// ============================================================================
+// 6-11: Companies, ATS Job Sources, Jobs, Skills, Snapshots, Ingestion Runs
+// ============================================================================
+
+model Company {
+  id               String   @id @default(cuid())
+  name             String
+  slug             String   @unique
+  websiteUrl       String?  @map("website_url")
+  careersUrl       String?  @map("careers_url")
+  logoUrl          String?  @map("logo_url")
+  headquartersCity String?  @map("headquarters_city")
+  indiaHubs        String[] @default([]) @map("india_hubs")
+  industry         String?
+  companySize      String?  @map("company_size")
+  isVerified       Boolean  @default(false) @map("is_verified")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  jobSources JobSource[]
+  jobs       Job[]
+
+  @@index([name])
+  @@map("companies")
+}
+
+model JobSource {
+  id              String      @id @default(cuid())
+  companyId       String      @map("company_id")
+  provider        AtsProvider
+  boardIdentifier String      @map("board_identifier")
+  feedUrl         String      @map("feed_url")
+  isActive        Boolean     @default(true) @map("is_active")
+  lastSyncedAt    DateTime?   @map("last_synced_at")
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  jobs          Job[]
+  ingestionRuns IngestionRun[]
+
+  @@unique([provider, boardIdentifier])
+  @@index([companyId])
+  @@index([isActive])
+  @@map("job_sources")
+}
+
+model Job {
+  id                 String         @id @default(cuid())
+  companyId          String         @map("company_id")
+  jobSourceId        String         @map("job_source_id")
+  externalId         String         @map("external_id")
+  title              String
+  normalizedTitle    String         @map("normalized_title")
+  department         String?
+  locationRaw        String         @map("location_raw")
+  city               String?
+  state              String?
+  country            String         @default("India")
+  workMode           WorkMode       @default(UNSPECIFIED) @map("work_mode")
+  employmentType     EmploymentType @default(FULL_TIME) @map("employment_type")
+  experienceMinYears Float?         @map("experience_min_years")
+  experienceMaxYears Float?         @map("experience_max_years")
+  salaryMinInr       Int?           @map("salary_min_inr")
+  salaryMaxInr       Int?           @map("salary_max_inr")
+  salaryCurrency     String?        @map("salary_currency")
+  applyUrl           String         @map("apply_url")
+  descriptionText    String         @db.Text @map("description_text")
+  status             JobStatus      @default(ACTIVE)
+  publishedAt        DateTime?      @map("published_at")
+  lastSeenAt         DateTime       @default(now()) @map("last_seen_at")
+  contentHash        String         @map("content_hash")
+  createdAt          DateTime       @default(now()) @map("created_at")
+  updatedAt          DateTime       @updatedAt @map("updated_at")
+
+  company      Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  jobSource    JobSource     @relation(fields: [jobSourceId], references: [id], onDelete: Cascade)
+  skills       JobSkill[]
+  snapshots    JobSnapshot[]
+  savedBy      SavedJob[]
+  applications Application[]
+
+  @@unique([jobSourceId, externalId])
+  @@index([title])
+  @@index([companyId])
+  @@index([city, country])
+  @@index([locationRaw])
+  @@index([experienceMinYears, experienceMaxYears])
+  @@index([workMode])
+  @@index([publishedAt])
+  @@index([status])
+  @@map("jobs")
+}
+
+model JobSkill {
+  id              String   @id @default(cuid())
+  jobId           String   @map("job_id")
+  skillName       String   @map("skill_name")
+  normalizedSkill String   @map("normalized_skill")
+  category        String?
+  isRequired      Boolean  @default(true) @map("is_required")
+  weight          Float    @default(1.0)
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, normalizedSkill])
+  @@index([normalizedSkill])
+  @@index([jobId])
+  @@map("job_skills")
+}
+
+model JobSnapshot {
+  id             String    @id @default(cuid())
+  jobId          String    @map("job_id")
+  ingestionRunId String?   @map("ingestion_run_id")
+  status         JobStatus
+  title          String
+  locationRaw    String    @map("location_raw")
+  workMode       WorkMode  @map("work_mode")
+  salaryMinInr   Int?      @map("salary_min_inr")
+  salaryMaxInr   Int?      @map("salary_max_inr")
+  contentHash    String    @map("content_hash")
+  rawPayload     Json      @map("raw_payload")
+  capturedAt     DateTime  @default(now()) @map("captured_at")
+
+  job          Job           @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  ingestionRun IngestionRun? @relation(fields: [ingestionRunId], references: [id], onDelete: SetNull)
+
+  @@index([jobId, capturedAt])
+  @@index([status])
+  @@map("job_snapshots")
+}
+
+model IngestionRun {
+  id            String          @id @default(cuid())
+  jobSourceId   String?         @map("job_source_id")
+  provider      AtsProvider
+  triggerSource String          @default("github_actions") @map("trigger_source")
+  status        IngestionStatus @default(PENDING)
+  jobsFetched   Int             @default(0) @map("jobs_fetched")
+  jobsInserted  Int             @default(0) @map("jobs_inserted")
+  jobsUpdated   Int             @default(0) @map("jobs_updated")
+  jobsExpired   Int             @default(0) @map("jobs_expired")
+  errorMessage  String?         @db.Text @map("error_message")
+  startedAt     DateTime        @default(now()) @map("started_at")
+  completedAt   DateTime?       @map("completed_at")
+
+  jobSource JobSource?    @relation(fields: [jobSourceId], references: [id], onDelete: SetNull)
+  snapshots JobSnapshot[]
+
+  @@index([jobSourceId])
+  @@index([status])
+  @@index([startedAt])
+  @@map("ingestion_runs")
+}
+
+// ============================================================================
+// 12-16: Saved Jobs, Applications, Status History, Learning Roadmaps & Items
+// ============================================================================
+
+model SavedJob {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  jobId     String   @map("job_id")
+  notes     String?  @db.Text
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  job  Job  @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, jobId])
+  @@index([userId])
+  @@index([jobId])
+  @@map("saved_jobs")
+}
+
+model Application {
+  id              String            @id @default(cuid())
+  userId          String            @map("user_id")
+  jobId           String            @map("job_id")
+  resumeId        String?           @map("resume_id")
+  resumeVersionId String?           @map("resume_version_id")
+  status          ApplicationStatus @default(SAVED)
+  matchScore      Float?            @map("match_score")
+  appliedAt       DateTime?         @map("applied_at")
+  nextFollowUpAt  DateTime?         @map("next_follow_up_at")
+  notes           String?           @db.Text
+  createdAt       DateTime          @default(now()) @map("created_at")
+  updatedAt       DateTime          @updatedAt @map("updated_at")
+
+  user          User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  job           Job                        @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  resume        Resume?                    @relation(fields: [resumeId], references: [id], onDelete: SetNull)
+  resumeVersion ResumeVersion?             @relation(fields: [resumeVersionId], references: [id], onDelete: SetNull)
+  statusHistory ApplicationStatusHistory[]
+
+  @@unique([userId, jobId])
+  @@index([userId])
+  @@index([status])
+  @@index([userId, status])
+  @@map("applications")
+}
+
+model ApplicationStatusHistory {
+  id            String             @id @default(cuid())
+  applicationId String             @map("application_id")
+  userId        String             @map("user_id")
+  fromStatus    ApplicationStatus? @map("from_status")
+  toStatus      ApplicationStatus  @map("to_status")
+  note          String?            @db.Text
+  changedAt     DateTime           @default(now()) @map("changed_at")
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId, changedAt])
+  @@index([userId])
+  @@index([toStatus])
+  @@map("application_status_history")
+}
+
+model LearningRoadmap {
+  id                   String        @id @default(cuid())
+  userId               String        @map("user_id")
+  resumeId             String?       @map("resume_id")
+  title                String
+  targetRole           String        @map("target_role")
+  status               RoadmapStatus @default(ACTIVE)
+  targetCompletionDate DateTime?     @map("target_completion_date")
+  createdAt            DateTime      @default(now()) @map("created_at")
+  updatedAt            DateTime      @updatedAt @map("updated_at")
+
+  user   User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resume Resume?               @relation(fields: [resumeId], references: [id], onDelete: SetNull)
+  items  LearningRoadmapItem[]
+
+  @@index([userId])
+  @@index([status])
+  @@index([userId, status])
+  @@map("learning_roadmaps")
+}
+
+model LearningRoadmapItem {
+  id              String            @id @default(cuid())
+  roadmapId       String            @map("roadmap_id")
+  userId          String            @map("user_id")
+  skillName       String            @map("skill_name")
+  normalizedSkill String            @map("normalized_skill")
+  priorityOrder   Int               @map("priority_order")
+  estimatedHours  Int?              @map("estimated_hours")
+  resourceTitle   String?           @map("resource_title")
+  resourceUrl     String?           @map("resource_url")
+  rationale       String?           @db.Text
+  status          RoadmapItemStatus @default(NOT_STARTED)
+  completedAt     DateTime?         @map("completed_at")
+  createdAt       DateTime          @default(now()) @map("created_at")
+  updatedAt       DateTime          @updatedAt @map("updated_at")
+
+  roadmap LearningRoadmap @relation(fields: [roadmapId], references: [id], onDelete: Cascade)
+
+  @@unique([roadmapId, normalizedSkill])
+  @@index([roadmapId, priorityOrder])
+  @@index([normalizedSkill])
+  @@index([status])
+  @@index([userId])
+  @@map("learning_roadmap_items")
+}
