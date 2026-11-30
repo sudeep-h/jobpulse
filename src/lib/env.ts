@@ -46,6 +46,11 @@ export const optionalEnvSchema = z.object({
   CRON_SECRET: optionalNonEmptyString,
 });
 
+/** Schema for authenticated scheduled cron endpoints. */
+export const cronEnvSchema = z.object({
+  CRON_SECRET: z.string().trim().min(16, "CRON_SECRET must be at least 16 characters"),
+});
+
 /** Complete server environment schema combining all JobPulse subsystems. */
 export const serverEnvSchema = databaseEnvSchema
   .merge(authEnvSchema)
@@ -56,6 +61,7 @@ export type DatabaseEnv = z.infer<typeof databaseEnvSchema>;
 export type AuthEnv = z.infer<typeof authEnvSchema>;
 export type R2Env = z.infer<typeof r2EnvSchema>;
 export type OptionalEnv = z.infer<typeof optionalEnvSchema>;
+export type CronEnv = z.infer<typeof cronEnvSchema>;
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
 
 function formatZodIssues(issues: z.core.$ZodIssue[]): string {
@@ -117,6 +123,11 @@ export function getR2Env(source: NodeJS.ProcessEnv = process.env): R2Env {
 /** Validate and return optional integration and logging variables. */
 export function getOptionalEnv(source: NodeJS.ProcessEnv = process.env): OptionalEnv {
   return parseSection(optionalEnvSchema, source, "optional");
+}
+
+/** Validate and return CRON_SECRET for scheduled ingestion endpoints. */
+export function getCronEnv(source: NodeJS.ProcessEnv = process.env): CronEnv {
+  return parseSection(cronEnvSchema, source, "cron");
 }
 
 /** Reset cached environment (intended for tests). */

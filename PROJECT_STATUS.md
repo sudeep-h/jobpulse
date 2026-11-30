@@ -1,6 +1,6 @@
 # JobPulse — Project Status
 
-**Branch:** `feat/milestone-1-foundation` (Milestone 1 — Project Foundation)  
+**Branch:** `feat/ats-job-ingestion` (ATS Job Ingestion Pipeline & Live Discovery)  
 **Last Updated:** 2026-11-30
 
 ---
@@ -107,7 +107,7 @@ jobpulse/
 | **M1** | **Foundation & Governance** | Next.js App Router + TS + Tailwind scaffold, Git branch `feat/milestone-1-foundation`, `AGENTS.md`, `PROJECT_STATUS.md`, `.env.example`, 16-table Prisma schema, `env.ts`, `logger.ts`, `errors.ts`, `prisma.ts`, and `/api/health`. | **Completed** |
 | **M2** | **Database Migrations & Reference Seed (Neon + Prisma)** | Run initial Prisma migration against Neon PostgreSQL and create separate `prisma/seed.ts` for verified ATS sources/skills without mixing seed data into migrations. | Pending |
 | **M3** | **Authentication & Ownership Enforcement (Auth.js v5)** | Integrate Auth.js v5 with Google OAuth, protected routes/middleware, and reusable server-side ownership guards for every private resource. | Pending |
-| **M4** | **ATS Job Ingestion Pipeline & GitHub Actions** | Build public ATS connectors (Greenhouse, Lever, Ashby, etc.), India-first location/IT filtering, idempotent upserts, snapshot capture, and scheduled GitHub Actions ingestion workflow. | Pending |
+| **M4** | **ATS Job Ingestion Pipeline & GitHub Actions** | Build public ATS connectors (Greenhouse, Lever, Ashby), India-first location/city/skill normalization, idempotent deduplication, conservative 2-run closure, `job_snapshots`, `/api/cron/ingest`, `.github/workflows/ingest-jobs.yml`, and live Neon DB ingestion across 14 verified boards. | **Completed** |
 | **M5** | **Job Discovery UI & TanStack Query Layer** | Implement `/jobs` discovery feed with search, city/work-mode/experience/skill filters, pagination, job detail view, and TanStack Query hooks. | Pending |
 | **M6** | **Private Resume Storage & Parsing (Cloudflare R2)** | Implement R2 presigned upload/download URLs with strict ownership checks, resume version persistence, and deterministic text/skill extraction. | Pending |
 | **M7** | **Deterministic Resume Matching Engine** | Build transparent, reproducible scoring (`matchedSkills`, `missingSkills`, experience/title alignment, weighted breakdown) with zero fabricated scores and unit tests. | Pending |

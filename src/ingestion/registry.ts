@@ -1,0 +1,243 @@
+import { buildAshbyFeedUrl } from "@/ingestion/adapters/ashby";
+import { buildGreenhouseFeedUrl } from "@/ingestion/adapters/greenhouse";
+import { buildLeverFeedUrl } from "@/ingestion/adapters/lever";
+import type { SupportedAtsProvider } from "@/ingestion/types";
+
+export interface VerifiedCompanySource {
+  companyName: string;
+  slug: string;
+  websiteUrl: string;
+  careersUrl: string;
+  headquartersCity: string;
+  indiaHubs: string[];
+  industry: string;
+  provider: SupportedAtsProvider;
+  boardIdentifier: string;
+  feedUrl: string;
+  verificationStatus: "VERIFIED";
+  pollingIntervalMinutes: number;
+  complianceStatus: "APPROVED";
+}
+
+/**
+ * Live-verified public ATS company boards (verified via HTTP GET on 2026-11-30).
+ * Covers Greenhouse (6), Lever (4), and Ashby (4) boards with active India
+ * and Remote IT engineering/product roles.
+ */
+export const VERIFIED_COMPANY_SOURCES: VerifiedCompanySource[] = [
+  // --- Greenhouse (6) ---
+  {
+    companyName: "Zscaler",
+    slug: "zscaler",
+    websiteUrl: "https://www.zscaler.com",
+    careersUrl: "https://job-boards.greenhouse.io/zscaler",
+    headquartersCity: "San Jose",
+    indiaHubs: ["Bengaluru", "Hyderabad", "Pune", "Chandigarh"],
+    industry: "Cloud Security",
+    provider: "GREENHOUSE",
+    boardIdentifier: "zscaler",
+    feedUrl: buildGreenhouseFeedUrl("zscaler"),
+    verificationStatus: "VERIFIED",
+    pollingIntervalMinutes: 60,
+    complianceStatus: "APPROVED",
+  },
+  {
+    companyName: "MongoDB",
+    slug: "mongodb",
+    websiteUrl: "https://www.mongodb.com",
+    careersUrl: "https://job-boards.greenhouse.io/mongodb",
+    headquartersCity: "New York",
+    indiaHubs: ["Gurugram", "Bengaluru", "Mumbai"],
+    industry: "Developer Data Platform",
+    provider: "GREENHOUSE",
+    boardIdentifier: "mongodb",
+    feedUrl: buildGreenhouseFeedUrl("mongodb"),
+    verificationStatus: "VERIFIED",
+    pollingIntervalMinutes: 60,
+    complianceStatus: "APPROVED",
+  },
+  {
+    companyName: "Rubrik",
+    slug: "rubrik",
+    websiteUrl: "https://www.rubrik.com",
+    careersUrl: "https://job-boards.greenhouse.io/rubrik",
+    headquartersCity: "Palo Alto",
+    indiaHubs: ["Bengaluru", "Pune"],
+    industry: "Data Security",
+    provider: "GREENHOUSE",
+    boardIdentifier: "rubrik",
+    feedUrl: buildGreenhouseFeedUrl("rubrik"),
+    verificationStatus: "VERIFIED",
+    pollingIntervalMinutes: 60,
+    complianceStatus: "APPROVED",
+  },
+  {
+    companyName: "GitLab",
+    slug: "gitlab",
+    websiteUrl: "https://about.gitlab.com",
+    careersUrl: "https://job-boards.greenhouse.io/gitlab",
+    headquartersCity: "Remote",
+    indiaHubs: ["Remote"],
+    industry: "DevSecOps Platform",
+    provider: "GREENHOUSE",
+    boardIdentifier: "gitlab",
+    feedUrl: buildGreenhouseFeedUrl("gitlab"),
+    verificationStatus: "VERIFIED",
+    pollingIntervalMinutes: 60,
+    complianceStatus: "APPROVED",
+  },
+  {
+    companyName: "Glean",
+    slug: "glean",
+    websiteUrl: "https://www.glean.com",
+    careersUrl: "https://job-boards.greenhouse.io/gleanwork",
+    headquartersCity: "Palo Alto",
+    indiaHubs: ["Bengaluru"],
+    industry: "Enterprise AI Search",
+    provider: "GREENHOUSE",
+    boardIdentifier: "gleanwork",
+    feedUrl: buildGreenhouseFeedUrl("gleanwork"),
+    verificationStatus: "VERIFIED",
+    pollingIntervalMinutes: 60,
+    complianceStatus: "APPROVED",
+  },
+  {
+    companyName: "Twilio",
+    slug: "twilio",
+    websiteUrl: "https://www.twilio.com",
+    careersUrl: "https://job-boards.greenhouse.io/twilio",
+    headquartersCity: "San Francisco",
+    indiaHubs: ["Bengaluru"],
+    industry: "Cloud Communications",
+    provider: "GREENHOUSE",
+    boardIdentifier: "twilio",
+    feedUrl: buildGreenhouseFeedUrl("twilio"),
+    verificationStatus: "VERIFIED",
+    pollingIntervalMinutes: 60,
+    complianceStatus: "APPROVED",
+  },
+
+  // --- Lever (4) ---
+  {
+    companyName: "Meesho",
+    slug: "meesho",
+    websiteUrl: "https://www.meesho.io",
+    careersUrl: "https://jobs.lever.co/meesho",
+    headquartersCity: "Bengaluru",
+    indiaHubs: ["Bengaluru"],
+    industry: "E-Commerce",
+    provider: "LEVER",
+    boardIdentifier: "meesho",
+    feedUrl: buildLeverFeedUrl("meesho"),
+    verificationStatus: "VERIFIED",
+    pollingIntervalMinutes: 60,
+    complianceStatus: "APPROVED",
+  },
+  {
+    companyName: "Zeta",
+    slug: "zeta",
+    websiteUrl: "https://www.zeta.tech",
+    careersUrl: "https://jobs.lever.co/zeta",
+    headquartersCity: "Bengaluru",
+    indiaHubs: ["Bengaluru", "Hyderabad"],
+    industry: "Banking Tech / FinTech",
+    provider: "LEVER",
+    boardIdentifier: "zeta",
+    feedUrl: buildLeverFeedUrl("zeta"),
+    verificationStatus: "VERIFIED",
+    pollingIntervalMinutes: 60,
+    complianceStatus: "APPROVED",
+  },
+  {
+    companyName: "Mindtickle",
+    slug: "mindtickle",
+    websiteUrl: "https://www.mindtickle.com",
+    careersUrl: "https://jobs.lever.co/mindtickle",
+    headquartersCity: "Pune",
+    indiaHubs: ["Pune", "Bengaluru"],
+    industry: "Revenue Enablement SaaS",
+    provider: "LEVER",
+    boardIdentifier: "mindtickle",
+    feedUrl: buildLeverFeedUrl("mindtickle"),
+    verificationStatus: "VERIFIED",
+    pollingIntervalMinutes: 60,
+    complianceStatus: "APPROVED",
+  },
+  {
+    companyName: "CRED",
+    slug: "cred",
+    websiteUrl: "https://cred.club",
+    careersUrl: "https://jobs.lever.co/cred",
+    headquartersCity: "Bengaluru",
+    indiaHubs: ["Bengaluru"],
+    industry: "FinTech",
+    provider: "LEVER",
+    boardIdentifier: "cred",
+    feedUrl: buildLeverFeedUrl("cred"),
+    verificationStatus: "VERIFIED",
+    pollingIntervalMinutes: 60,
+    complianceStatus: "APPROVED",
+  },
+
+  // --- Ashby (4) ---
+  {
+    companyName: "Notion",
+    slug: "notion",
+    websiteUrl: "https://www.notion.so",
+    careersUrl: "https://jobs.ashbyhq.com/notion",
+    headquartersCity: "San Francisco",
+    indiaHubs: ["Hyderabad"],
+    industry: "Productivity SaaS",
+    provider: "ASHBY",
+    boardIdentifier: "notion",
+    feedUrl: buildAshbyFeedUrl("notion"),
+    verificationStatus: "VERIFIED",
+    pollingIntervalMinutes: 60,
+    complianceStatus: "APPROVED",
+  },
+  {
+    companyName: "Supabase",
+    slug: "supabase",
+    websiteUrl: "https://supabase.com",
+    careersUrl: "https://jobs.ashbyhq.com/supabase",
+    headquartersCity: "Remote",
+    indiaHubs: ["Remote"],
+    industry: "Developer Infrastructure",
+    provider: "ASHBY",
+    boardIdentifier: "supabase",
+    feedUrl: buildAshbyFeedUrl("supabase"),
+    verificationStatus: "VERIFIED",
+    pollingIntervalMinutes: 60,
+    complianceStatus: "APPROVED",
+  },
+  {
+    companyName: "Linear",
+    slug: "linear",
+    websiteUrl: "https://linear.app",
+    careersUrl: "https://jobs.ashbyhq.com/linear",
+    headquartersCity: "Remote",
+    indiaHubs: ["Remote"],
+    industry: "Software Engineering Tools",
+    provider: "ASHBY",
+    boardIdentifier: "linear",
+    feedUrl: buildAshbyFeedUrl("linear"),
+    verificationStatus: "VERIFIED",
+    pollingIntervalMinutes: 60,
+    complianceStatus: "APPROVED",
+  },
+  {
+    companyName: "PostHog",
+    slug: "posthog",
+    websiteUrl: "https://posthog.com",
+    careersUrl: "https://jobs.ashbyhq.com/posthog",
+    headquartersCity: "Remote",
+    indiaHubs: ["Remote"],
+    industry: "Product Analytics",
+    provider: "ASHBY",
+    boardIdentifier: "posthog",
+    feedUrl: buildAshbyFeedUrl("posthog"),
+    verificationStatus: "VERIFIED",
+    pollingIntervalMinutes: 60,
+    complianceStatus: "APPROVED",
+  },
+];

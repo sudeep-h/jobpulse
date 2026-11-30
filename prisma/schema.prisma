@@ -16,6 +16,7 @@ enum WorkMode {
   ONSITE
   HYBRID
   REMOTE
+  UNKNOWN
   UNSPECIFIED
 }
 
@@ -36,6 +37,20 @@ enum AtsProvider {
   SMARTRECRUITERS
   ADZUNA
   CUSTOM
+}
+
+enum VerificationStatus {
+  VERIFIED
+  PENDING
+  FAILED
+  UNVERIFIED
+}
+
+enum ComplianceStatus {
+  APPROVED
+  PENDING
+  REVIEW_REQUIRED
+  RESTRICTED
 }
 
 enum IngestionStatus {
@@ -107,21 +122,21 @@ model User {
 }
 
 model UserProfile {
-  id                  String   @id @default(cuid())
-  userId              String   @unique @map("user_id")
-  headline            String?
-  targetRole          String?  @map("target_role")
-  currentCity         String?  @map("current_city")
-  preferredLocations  String[] @default([]) @map("preferred_locations")
-  preferredWorkMode   WorkMode @default(UNSPECIFIED) @map("preferred_work_mode")
-  yearsOfExperience   Float?   @map("years_of_experience")
-  noticePeriodDays    Int?     @map("notice_period_days")
-  expectedSalaryInr   Int?     @map("expected_salary_inr")
-  linkedinUrl         String?  @map("linkedin_url")
-  githubUrl           String?  @map("github_url")
-  portfolioUrl        String?  @map("portfolio_url")
-  createdAt           DateTime @default(now()) @map("created_at")
-  updatedAt           DateTime @updatedAt @map("updated_at")
+  id                 String   @id @default(cuid())
+  userId             String   @unique @map("user_id")
+  headline           String?
+  targetRole         String?  @map("target_role")
+  currentCity        String?  @map("current_city")
+  preferredLocations String[] @default([]) @map("preferred_locations")
+  preferredWorkMode  WorkMode @default(UNKNOWN) @map("preferred_work_mode")
+  yearsOfExperience  Float?   @map("years_of_experience")
+  noticePeriodDays   Int?     @map("notice_period_days")
+  expectedSalaryInr  Int?     @map("expected_salary_inr")
+  linkedinUrl        String?  @map("linkedin_url")
+  githubUrl          String?  @map("github_url")
+  portfolioUrl       String?  @map("portfolio_url")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -220,23 +235,30 @@ model Company {
 }
 
 model JobSource {
-  id              String      @id @default(cuid())
-  companyId       String      @map("company_id")
-  provider        AtsProvider
-  boardIdentifier String      @map("board_identifier")
-  feedUrl         String      @map("feed_url")
-  isActive        Boolean     @default(true) @map("is_active")
-  lastSyncedAt    DateTime?   @map("last_synced_at")
-  createdAt       DateTime    @default(now()) @map("created_at")
-  updatedAt       DateTime    @updatedAt @map("updated_at")
+  id                     String             @id @default(cuid())
+  companyId              String             @map("company_id")
+  provider               AtsProvider
+  boardIdentifier        String             @map("board_identifier")
+  feedUrl                String             @map("feed_url")
+  isActive               Boolean            @default(true) @map("is_active")
+  verificationStatus     VerificationStatus @default(PENDING) @map("verification_status")
+  pollingIntervalMinutes Int                @default(60) @map("polling_interval_minutes")
+  complianceStatus       ComplianceStatus   @default(PENDING) @map("compliance_status")
+  consecutiveFailures    Int                @default(0) @map("consecutive_failures")
+  lastError              String?            @db.Text @map("last_error")
+  lastSyncedAt           DateTime?          @map("last_synced_at")
+  createdAt              DateTime           @default(now()) @map("created_at")
+  updatedAt              DateTime           @updatedAt @map("updated_at")
 
   company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
   jobs          Job[]
   ingestionRuns IngestionRun[]
+  snapshots     JobSnapshot[]
 
   @@unique([provider, boardIdentifier])
   @@index([companyId])
   @@index([isActive])
+  @@index([verificationStatus])
   @@map("job_sources")
 }
 
@@ -245,25 +267,35 @@ model Job {
   companyId          String         @map("company_id")
   jobSourceId        String         @map("job_source_id")
   externalId         String         @map("external_id")
+  fingerprint        String
   title              String
   normalizedTitle    String         @map("normalized_title")
   department         String?
+  team               String?
+  office             String?
   locationRaw        String         @map("location_raw")
   city               String?
   state              String?
-  country            String         @default("India")
-  workMode           WorkMode       @default(UNSPECIFIED) @map("work_mode")
+  country            String         @default("Unknown")
+  workMode           WorkMode       @default(UNKNOWN) @map("work_mode")
   employmentType     EmploymentType @default(FULL_TIME) @map("employment_type")
   experienceMinYears Float?         @map("experience_min_years")
   experienceMaxYears Float?         @map("experience_max_years")
+  salaryMin          Int?           @map("salary_min")
+  salaryMax          Int?           @map("salary_max")
   salaryMinInr       Int?           @map("salary_min_inr")
   salaryMaxInr       Int?           @map("salary_max_inr")
   salaryCurrency     String?        @map("salary_currency")
+  salaryInterval     String?        @map("salary_interval")
+  jobUrl             String         @map("job_url")
   applyUrl           String         @map("apply_url")
   descriptionText    String         @db.Text @map("description_text")
   status             JobStatus      @default(ACTIVE)
   publishedAt        DateTime?      @map("published_at")
+  firstSeenAt        DateTime       @default(now()) @map("first_seen_at")
   lastSeenAt         DateTime       @default(now()) @map("last_seen_at")
+  lastVerifiedAt     DateTime?      @map("last_verified_at")
+  missingRunCount    Int            @default(0) @map("missing_run_count")
   contentHash        String         @map("content_hash")
   createdAt          DateTime       @default(now()) @map("created_at")
   updatedAt          DateTime       @updatedAt @map("updated_at")
@@ -271,11 +303,11 @@ model Job {
   company      Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
   jobSource    JobSource     @relation(fields: [jobSourceId], references: [id], onDelete: Cascade)
   skills       JobSkill[]
-  snapshots    JobSnapshot[]
   savedBy      SavedJob[]
   applications Application[]
 
   @@unique([jobSourceId, externalId])
+  @@index([companyId, fingerprint])
   @@index([title])
   @@index([companyId])
   @@index([city, country])
@@ -306,24 +338,28 @@ model JobSkill {
 }
 
 model JobSnapshot {
-  id             String    @id @default(cuid())
-  jobId          String    @map("job_id")
-  ingestionRunId String?   @map("ingestion_run_id")
-  status         JobStatus
-  title          String
-  locationRaw    String    @map("location_raw")
-  workMode       WorkMode  @map("work_mode")
-  salaryMinInr   Int?      @map("salary_min_inr")
-  salaryMaxInr   Int?      @map("salary_max_inr")
-  contentHash    String    @map("content_hash")
-  rawPayload     Json      @map("raw_payload")
-  capturedAt     DateTime  @default(now()) @map("captured_at")
+  id              String   @id @default(cuid())
+  snapshotDate    DateTime @db.Date @map("snapshot_date")
+  ingestionRunId  String?  @map("ingestion_run_id")
+  jobSourceId     String?  @map("job_source_id")
+  totalActiveJobs Int      @default(0) @map("total_active_jobs")
+  indiaJobs       Int      @default(0) @map("india_jobs")
+  remoteJobs      Int      @default(0) @map("remote_jobs")
+  hybridJobs      Int      @default(0) @map("hybrid_jobs")
+  onsiteJobs      Int      @default(0) @map("onsite_jobs")
+  unknownModeJobs Int      @default(0) @map("unknown_mode_jobs")
+  jobsWithSalary  Int      @default(0) @map("jobs_with_salary")
+  jobsClosed      Int      @default(0) @map("jobs_closed")
+  topSkills       Json     @default("[]") @map("top_skills")
+  cityBreakdown   Json     @default("{}") @map("city_breakdown")
+  capturedAt      DateTime @default(now()) @map("captured_at")
 
-  job          Job           @relation(fields: [jobId], references: [id], onDelete: Cascade)
   ingestionRun IngestionRun? @relation(fields: [ingestionRunId], references: [id], onDelete: SetNull)
+  jobSource    JobSource?    @relation(fields: [jobSourceId], references: [id], onDelete: SetNull)
 
-  @@index([jobId, capturedAt])
-  @@index([status])
+  @@index([snapshotDate])
+  @@index([jobSourceId, snapshotDate])
+  @@index([ingestionRunId])
   @@map("job_snapshots")
 }
 
@@ -336,7 +372,9 @@ model IngestionRun {
   jobsFetched   Int             @default(0) @map("jobs_fetched")
   jobsInserted  Int             @default(0) @map("jobs_inserted")
   jobsUpdated   Int             @default(0) @map("jobs_updated")
-  jobsExpired   Int             @default(0) @map("jobs_expired")
+  jobsClosed    Int             @default(0) @map("jobs_closed")
+  jobsFailed    Int             @default(0) @map("jobs_failed")
+  durationMs    Int?            @map("duration_ms")
   errorMessage  String?         @db.Text @map("error_message")
   startedAt     DateTime        @default(now()) @map("started_at")
   completedAt   DateTime?       @map("completed_at")
