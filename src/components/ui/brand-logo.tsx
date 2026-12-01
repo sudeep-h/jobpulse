@@ -16,21 +16,21 @@ const SIZE_CONFIG: Record<
   { iconPx: number; imageClass: string; textClass: string; gapClass: string }
 > = {
   sm: {
-    iconPx: 24,
-    imageClass: "h-6 w-6 rounded-lg object-contain",
+    iconPx: 28,
+    imageClass: "h-7 w-7 rounded-lg object-contain",
     textClass: "text-base",
     gapClass: "gap-2",
   },
   md: {
-    iconPx: 32,
-    imageClass: "h-8 w-8 rounded-lg object-contain",
-    textClass: "text-lg",
-    gapClass: "gap-2.5",
-  },
-  lg: {
     iconPx: 40,
     imageClass: "h-10 w-10 rounded-lg object-contain",
     textClass: "text-xl",
+    gapClass: "gap-2.5",
+  },
+  lg: {
+    iconPx: 48,
+    imageClass: "h-12 w-12 rounded-xl object-contain",
+    textClass: "text-2xl",
     gapClass: "gap-3",
   },
 };
