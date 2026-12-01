@@ -69,7 +69,7 @@ async function SignInContent({
   }
 
   const session = await getOptionalSession();
-  if (session?.user?.id) {
+  if (session?.user?.id && !resolvedParams.error) {
     redirect(safeCallbackUrl);
   }
 
