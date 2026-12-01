@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { signOutAction } from "@/app/actions/auth";
+import { BrandLogo } from "@/components/ui/brand-logo";
 
 export interface NavbarUser {
   id?: string;
@@ -174,18 +175,12 @@ export function Navbar({ user = null }: { user?: NavbarUser | null }) {
     <header className="sticky top-0 z-30 border-b border-[#DADCE0] bg-white/95 backdrop-blur">
       <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
         <div className="flex items-center gap-8">
-          <Link href="/" className="flex items-center gap-2.5 group">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#E8F0FE] text-[#1A73E8] font-bold text-base transition-colors group-hover:bg-[#D2E3FC]">
-              JP
-            </span>
-            <div>
-              <span className="block text-lg font-semibold tracking-tight text-[#202124]">
-                JobPulse
-              </span>
-              <span className="block text-[11px] leading-none text-[#5F6368]">
-                India IT Intelligence
-              </span>
-            </div>
+          <Link
+            href="/"
+            aria-label="JobPulse home"
+            className="inline-flex items-center transition-opacity hover:opacity-90"
+          >
+            <BrandLogo size="md" />
           </Link>
 
           <Suspense fallback={<DesktopNavFallback />}>

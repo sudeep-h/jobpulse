@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { signInWithGoogleAction } from "@/app/actions/auth";
+import { BrandLogo } from "@/components/ui/brand-logo";
 import { getOptionalSession } from "@/lib/auth-guard";
 import { isAuthConfigured } from "@/lib/env";
 import { sanitizeCallbackUrl } from "@/lib/redirect";
@@ -78,11 +79,20 @@ async function SignInContent({
   return (
     <main className="mx-auto max-w-lg px-4 py-14 sm:px-6">
       <div className="rounded-2xl border border-[#DADCE0] bg-white p-8 shadow-xs">
-        <span className="inline-flex items-center rounded-full bg-[#E8F0FE] px-3 py-1 text-xs font-medium text-[#1967D2]">
-          Google OAuth · Auth.js v5
-        </span>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Link
+            href="/"
+            aria-label="JobPulse home"
+            className="inline-flex items-center transition-opacity hover:opacity-90"
+          >
+            <BrandLogo size="md" />
+          </Link>
+          <span className="inline-flex items-center rounded-full bg-[#E8F0FE] px-3 py-1 text-xs font-medium text-[#1967D2]">
+            Google OAuth · Auth.js v5
+          </span>
+        </div>
 
-        <h1 className="mt-4 text-2xl font-semibold tracking-tight text-[#202124]">
+        <h1 className="mt-5 text-2xl font-semibold tracking-tight text-[#202124]">
           Sign in to JobPulse
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-[#5F6368]">
