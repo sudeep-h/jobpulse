@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { MatchBadge } from "@/components/matching/match-badge";
 import {
   formatDisclosedSalary,
   formatExperienceRange,
@@ -10,6 +11,7 @@ import {
   resolveApplyAction,
 } from "@/lib/format";
 import type { PublicJobItem } from "@/lib/jobs-query";
+import type { MatchTier } from "@/lib/matching/types";
 
 function workModeBadgeStyle(workMode: string): string {
   switch (workMode) {
@@ -37,7 +39,13 @@ function providerBadgeStyle(provider: string): string {
   }
 }
 
-export function JobCard({ job }: { job: PublicJobItem }) {
+export function JobCard({
+  job,
+  matchSummary,
+}: {
+  job: PublicJobItem;
+  matchSummary?: { overallScore: number; tier: MatchTier };
+}) {
   const locationLabel = formatJobLocation(job);
   const postedLabel = formatPostedDate(job.publishedAt);
   const freshnessLabel = formatRelativeFreshness(job.lastVerifiedAt ?? job.lastSeenAt);
@@ -78,6 +86,9 @@ export function JobCard({ job }: { job: PublicJobItem }) {
             <span className="inline-flex items-center rounded-full bg-[#F1F3F4] px-2.5 py-0.5 text-[11px] text-[#5F6368]">
               {freshnessLabel}
             </span>
+            {matchSummary && (
+              <MatchBadge score={matchSummary.overallScore} tier={matchSummary.tier} />
+            )}
           </div>
 
           <h3 className="text-lg font-semibold leading-snug text-[#202124]">

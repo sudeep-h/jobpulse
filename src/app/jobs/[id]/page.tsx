@@ -4,7 +4,13 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { JobCard } from "@/components/jobs/job-card";
+import {
+  JobMatchPanel,
+  type JobMatchInitialState,
+} from "@/components/matching/job-match-panel";
 import { DetailPageSkeleton } from "@/components/ui/m3-skeletons";
+import { getOptionalSession } from "@/lib/auth-guard";
+import { NotFoundError } from "@/lib/errors";
 import {
   formatDisclosedSalary,
   formatEmploymentType,
@@ -17,6 +23,11 @@ import {
   resolveApplyAction,
 } from "@/lib/format";
 import { getJobDetailById } from "@/lib/jobs-query";
+import {
+  computeMatchBadgesForUser,
+  getOrComputeJobMatch,
+} from "@/lib/matching/service";
+import { listUserResumes } from "@/lib/resumes";
 
 type JobPageProps = {
   params: Promise<{ id: string }>;
@@ -88,10 +99,45 @@ function DescriptionBlocks({ text }: { text: string }) {
 async function JobDetailContent({ paramsPromise }: { paramsPromise: Promise<{ id: string }> }) {
   await connection();
   const { id } = await paramsPromise;
-  const job = await getJobDetailById(id);
+  const [job, session] = await Promise.all([getJobDetailById(id), getOptionalSession()]);
 
   if (!job) {
     notFound();
+  }
+
+  let matchState: JobMatchInitialState = { status: "signed_out" };
+  let relatedMatchBadges: Awaited<ReturnType<typeof computeMatchBadgesForUser>> = {};
+
+  if (session?.user?.id) {
+    try {
+      const resumes = await listUserResumes(session.user.id);
+      if (resumes.length === 0) {
+        matchState = { status: "no_resume" };
+      } else {
+        const [initialMatch, badges] = await Promise.all([
+          getOrComputeJobMatch({
+            sessionUserId: session.user.id,
+            jobId: job.id,
+          }),
+          computeMatchBadgesForUser(
+            session.user.id,
+            job.relatedJobs.map((related) => related.id),
+          ),
+        ]);
+        matchState = {
+          status: "ready",
+          resumes: resumes.map((r) => ({ id: r.id, label: r.label, isDefault: r.isDefault })),
+          initialMatch,
+        };
+        relatedMatchBadges = badges;
+      }
+    } catch (error) {
+      if (error instanceof NotFoundError) {
+        matchState = { status: "signed_out" };
+      } else {
+        throw error;
+      }
+    }
   }
 
   const location = formatJobLocation({
@@ -190,6 +236,8 @@ async function JobDetailContent({ paramsPromise }: { paramsPromise: Promise<{ id
         </div>
       </section>
 
+      <JobMatchPanel jobId={job.id} state={matchState} />
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* Main Description */}
         <section className="rounded-2xl border border-[#DADCE0] bg-white p-6 sm:p-8 lg:col-span-2">
@@ -274,7 +322,11 @@ async function JobDetailContent({ paramsPromise }: { paramsPromise: Promise<{ id
           </div>
           <div className="space-y-3">
             {job.relatedJobs.map((related) => (
-              <JobCard key={related.id} job={related} />
+              <JobCard
+                key={related.id}
+                job={related}
+                matchSummary={relatedMatchBadges[related.id]}
+              />
             ))}
           </div>
         </section>

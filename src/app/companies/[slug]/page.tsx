@@ -6,8 +6,10 @@ import { Suspense } from "react";
 import { JobCard } from "@/components/jobs/job-card";
 import { JobsFilterBar } from "@/components/jobs/jobs-filter-bar";
 import { DetailPageSkeleton } from "@/components/ui/m3-skeletons";
+import { getOptionalSession } from "@/lib/auth-guard";
 import { queryCompanyDetailBySlug } from "@/lib/companies-query";
 import { formatProviderLabel, formatRelativeFreshness } from "@/lib/format";
+import { computeMatchBadgesForUser } from "@/lib/matching/service";
 
 type CompanyPageProps = {
   params: Promise<{ slug: string }>;
@@ -44,7 +46,11 @@ async function CompanyDetailContent({
   searchParamsPromise: Promise<Record<string, string | string[] | undefined>>;
 }) {
   await connection();
-  const [{ slug }, rawSearchParams] = await Promise.all([paramsPromise, searchParamsPromise]);
+  const [{ slug }, rawSearchParams, session] = await Promise.all([
+    paramsPromise,
+    searchParamsPromise,
+    getOptionalSession(),
+  ]);
   const detail = await queryCompanyDetailBySlug(slug, rawSearchParams);
 
   if (!detail) {
@@ -52,6 +58,10 @@ async function CompanyDetailContent({
   }
 
   const { company, sources, metrics, openings } = detail;
+  const matchBadges = await computeMatchBadgesForUser(
+    session?.user?.id,
+    openings.jobs.map((job) => job.id),
+  );
   const totalMode =
     metrics.workModeDistribution.remote +
     metrics.workModeDistribution.hybrid +
@@ -286,7 +296,7 @@ async function CompanyDetailContent({
         ) : (
           <div className="space-y-3">
             {openings.jobs.map((job) => (
-              <JobCard key={job.id} job={job} />
+              <JobCard key={job.id} job={job} matchSummary={matchBadges[job.id]} />
             ))}
           </div>
         )}

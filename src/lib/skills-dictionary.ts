@@ -93,6 +93,7 @@ export const SKILL_DICTIONARY: SkillDefinition[] = [
     aliases: ["express.js", "expressjs"],
     caseSensitiveAliases: ["Express"],
   },
+  { name: "Fastify", normalized: "fastify", category: "Backend", aliases: ["fastify"] },
   { name: "NestJS", normalized: "nestjs", category: "Backend", aliases: ["nestjs", "nest.js"] },
   {
     name: "Spring Boot",
@@ -139,6 +140,7 @@ export const SKILL_DICTIONARY: SkillDefinition[] = [
     aliases: ["mongodb", "mongo"],
   },
   { name: "Redis", normalized: "redis", category: "Database", aliases: ["redis"] },
+  { name: "Memcached", normalized: "memcached", category: "Database", aliases: ["memcached"] },
   {
     name: "Elasticsearch",
     normalized: "elasticsearch",
@@ -313,4 +315,168 @@ export function resolveCanonicalSkill(rawSkill: string): SkillDefinition | null 
 export function matchSkillsInText(text: string): SkillDefinition[] {
   if (!text) return [];
   return COMPILED_SKILLS.filter((skill) => skillMatchesText(skill, text));
+}
+
+/**
+ * Curated canonical skill-family adjacency map used for partial match credit.
+ * Keys and values are canonical skill names from `SKILL_DICTIONARY`.
+ */
+export const RELATED_SKILLS: Record<string, readonly string[]> = {
+  PostgreSQL: ["MySQL", "MongoDB"],
+  MySQL: ["PostgreSQL", "MongoDB"],
+  MongoDB: ["PostgreSQL", "MySQL"],
+  Express: ["Fastify", "NestJS"],
+  Fastify: ["Express", "NestJS"],
+  NestJS: ["Express", "Fastify", "Node.js"],
+  AWS: ["GCP", "Azure"],
+  GCP: ["AWS", "Azure"],
+  Azure: ["AWS", "GCP"],
+  React: ["Next.js", "Vue.js"],
+  "Next.js": ["React", "Vue.js"],
+  "Vue.js": ["React", "Next.js", "Angular"],
+  Angular: ["React", "Vue.js"],
+  Jest: ["Vitest"],
+  Vitest: ["Jest"],
+  Redis: ["Memcached"],
+  Memcached: ["Redis"],
+  Docker: ["Kubernetes"],
+  Kubernetes: ["Docker"],
+  TypeScript: ["JavaScript"],
+  JavaScript: ["TypeScript"],
+  Django: ["FastAPI", "Flask"],
+  FastAPI: ["Django", "Flask"],
+  Flask: ["Django", "FastAPI"],
+  PyTorch: ["TensorFlow"],
+  TensorFlow: ["PyTorch"],
+  Playwright: ["Cypress", "Selenium"],
+  Cypress: ["Playwright", "Selenium"],
+  Selenium: ["Playwright", "Cypress"],
+  "GitHub Actions": ["CI/CD", "Jenkins"],
+  Jenkins: ["CI/CD", "GitHub Actions"],
+  "CI/CD": ["GitHub Actions", "Jenkins"],
+  "Tailwind CSS": ["CSS"],
+};
+
+/** Return canonical adjacent skills for partial credit matching. */
+export function getRelatedSkills(canonicalSkill: string): readonly string[] {
+  const resolved = resolveCanonicalSkill(canonicalSkill);
+  const key = resolved?.name ?? canonicalSkill;
+  return RELATED_SKILLS[key] ?? [];
+}
+
+export interface ClassifiedJobSkills {
+  requiredSkills: string[];
+  preferredSkills: string[];
+}
+
+function classifyJobSectionLine(line: string): "required" | "preferred" | null {
+  const cleaned = line
+    .replace(/^[\-*•·#]+\s*/, "")
+    .replace(/[:\-–—\s]+$/, "")
+    .trim();
+
+  if (!cleaned || cleaned.length > 70) {
+    return null;
+  }
+
+  if (
+    /^(?:nice\s*to\s*have|preferred(?:\s+qualifications|\s+skills|\s+experience)?|bonus(?:\s+points|\s+skills)?|good\s*to\s*have|desired(?:\s+skills)?|optional|plus|what\s+sets\s+you\s+apart)$/i.test(
+      cleaned,
+    )
+  ) {
+    return "preferred";
+  }
+
+  if (
+    /^(?:requirements?|required(?:\s+skills|\s+qualifications)?|must\s*have|qualifications?|minimum\s+qualifications?|basic\s+qualifications?|what\s+you\s+bring|what\s+we(?:'re|\s+are)\s+looking\s+for|core\s+skills|skills\s+required)$/i.test(
+      cleaned,
+    )
+  ) {
+    return "required";
+  }
+
+  return null;
+}
+
+/**
+ * Partition job skills into `requiredSkills` vs `preferredSkills` using
+ * persisted `isRequired` flags and section cues in the job description text.
+ */
+export function classifyJobSkills(
+  descriptionText: string,
+  jobSkills: Array<{ skillName: string; isRequired?: boolean }>,
+): ClassifiedJobSkills {
+  const canonicalNames: string[] = [];
+  const seenInput = new Set<string>();
+  const explicitlyOptional = new Set<string>();
+
+  for (const item of jobSkills) {
+    const resolved = resolveCanonicalSkill(item.skillName);
+    const canonical = resolved?.name ?? item.skillName.trim();
+    if (!canonical) continue;
+    if (!seenInput.has(canonical)) {
+      seenInput.add(canonical);
+      canonicalNames.push(canonical);
+    }
+    if (item.isRequired === false) {
+      explicitlyOptional.add(canonical);
+    }
+  }
+
+  if (canonicalNames.length === 0) {
+    return { requiredSkills: [], preferredSkills: [] };
+  }
+
+  const lines = (descriptionText ?? "").replace(/\r\n?/g, "\n").split("\n");
+  const requiredLines: string[] = [];
+  const preferredLines: string[] = [];
+
+  let activeSection: "required" | "preferred" | "neutral" = "neutral";
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    const heading = classifyJobSectionLine(line);
+    if (heading) {
+      activeSection = heading;
+      continue;
+    }
+
+    // Detect inline cues like "Nice to have: Kubernetes" or "GraphQL is a plus"
+    if (
+      activeSection === "preferred" ||
+      /^(?:nice\s*to\s*have|preferred|bonus|good\s*to\s*have)\s*[:\-]/i.test(line) ||
+      /\b(?:is\s+a\s+plus|bonus\s+if|nice\s+to\s+have|preferred\s+but\s+not\s+required)\b/i.test(
+        line,
+      )
+    ) {
+      preferredLines.push(line);
+    } else if (activeSection === "required") {
+      requiredLines.push(line);
+    }
+  }
+
+  const requiredBucket = requiredLines.join("\n");
+  const preferredBucket = preferredLines.join("\n");
+
+  const requiredMatched = new Set(matchSkillsInText(requiredBucket).map((s) => s.name));
+  const preferredMatched = new Set(matchSkillsInText(preferredBucket).map((s) => s.name));
+
+  const requiredSkills: string[] = [];
+  const preferredSkills: string[] = [];
+
+  for (const skill of canonicalNames) {
+    if (explicitlyOptional.has(skill)) {
+      preferredSkills.push(skill);
+      continue;
+    }
+
+    if (preferredMatched.has(skill) && !requiredMatched.has(skill)) {
+      preferredSkills.push(skill);
+    } else {
+      requiredSkills.push(skill);
+    }
+  }
+
+  return { requiredSkills, preferredSkills };
 }

@@ -3,12 +3,14 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { JobCard } from "@/components/jobs/job-card";
 import { JobsListSkeleton, KpiGridSkeleton } from "@/components/ui/m3-skeletons";
+import { getOptionalSession } from "@/lib/auth-guard";
 import { formatRelativeFreshness } from "@/lib/format";
 import {
   jobsFilterSchema,
   queryActiveJobs,
   queryDashboardStats,
 } from "@/lib/jobs-query";
+import { computeMatchBadgesForUser } from "@/lib/matching/service";
 
 async function DashboardOverview() {
   await connection();
@@ -19,10 +21,15 @@ async function DashboardOverview() {
     pageSize: 6,
   });
 
-  const [stats, recentJobs] = await Promise.all([
+  const [stats, recentJobs, session] = await Promise.all([
     queryDashboardStats(),
     queryActiveJobs(recentFilters),
+    getOptionalSession(),
   ]);
+  const matchBadges = await computeMatchBadgesForUser(
+    session?.user?.id,
+    recentJobs.jobs.map((job) => job.id),
+  );
 
   return (
     <div className="space-y-8">
@@ -217,7 +224,7 @@ async function DashboardOverview() {
         ) : (
           <div className="space-y-3">
             {recentJobs.jobs.map((job) => (
-              <JobCard key={job.id} job={job} />
+              <JobCard key={job.id} job={job} matchSummary={matchBadges[job.id]} />
             ))}
           </div>
         )}
