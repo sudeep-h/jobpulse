@@ -39,7 +39,7 @@ export const r2EnvSchema = z.object({
   R2_ACCESS_KEY_ID: z.string().trim().min(1, "R2_ACCESS_KEY_ID is required"),
   R2_SECRET_ACCESS_KEY: z.string().trim().min(1, "R2_SECRET_ACCESS_KEY is required"),
   R2_BUCKET_NAME: z.string().trim().min(1, "R2_BUCKET_NAME is required"),
-  R2_ENDPOINT: z.url("R2_ENDPOINT must be a valid HTTPS URL"),
+  R2_ENDPOINT: optionalUrl,
 });
 
 /** Schema for optional external job-market feed and runtime settings. */
@@ -128,6 +128,11 @@ export function isAuthConfigured(source: NodeJS.ProcessEnv = process.env): boole
 /** Validate and return Cloudflare R2 environment variables. */
 export function getR2Env(source: NodeJS.ProcessEnv = process.env): R2Env {
   return parseSection(r2EnvSchema, source, "r2");
+}
+
+/** Non-throwing check indicating whether Cloudflare R2 storage env vars are configured. */
+export function isR2Configured(source: NodeJS.ProcessEnv = process.env): boolean {
+  return r2EnvSchema.safeParse(source).success;
 }
 
 /** Validate and return optional integration and logging variables. */

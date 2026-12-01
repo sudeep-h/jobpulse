@@ -1,0 +1,23 @@
+{
+  "watch": [
+    "next.config.ts",
+    "prisma/schema.prisma",
+    "src/middleware.ts",
+    "src/auth.ts",
+    "src/auth.config.ts",
+    "src/lib",
+    "src/app/api",
+    ".env",
+    ".env.local"
+  ],
+  "ext": "ts,tsx,js,mjs,json,prisma,env,local",
+  "ignore": [
+    ".next/**",
+    "node_modules/**",
+    "tests/**",
+    "public/**",
+    "**/*.test.*"
+  ],
+  "delay": "500",
+  "exec": "node ./node_modules/next/dist/bin/next dev"
+}

@@ -20,16 +20,20 @@ const NAV_ITEMS = [
   { href: "/companies", label: "Companies" },
 ];
 
-function DesktopNavLinks() {
+function DesktopNavLinks({ isAuthenticated }: { isAuthenticated: boolean }) {
   const pathname = usePathname();
   const isActive = (href: string) => {
     if (href === "/") return pathname === "/";
     return pathname === href || pathname.startsWith(`${href}/`);
   };
 
+  const items = isAuthenticated
+    ? [...NAV_ITEMS, { href: "/resumes", label: "Resumes" }]
+    : NAV_ITEMS;
+
   return (
     <nav aria-label="Main navigation" className="hidden md:flex items-center gap-1">
-      {NAV_ITEMS.map((item) => {
+      {items.map((item) => {
         const active = isActive(item.href);
         return (
           <Link
@@ -79,7 +83,11 @@ function MobileNavLinks({
   };
 
   const items = isAuthenticated
-    ? [...NAV_ITEMS, { href: "/profile", label: "Profile" }]
+    ? [
+        ...NAV_ITEMS,
+        { href: "/resumes", label: "Resumes" },
+        { href: "/profile", label: "Profile" },
+      ]
     : NAV_ITEMS;
 
   return (
@@ -151,7 +159,7 @@ export function Navbar({ user = null }: { user?: NavbarUser | null }) {
           </Link>
 
           <Suspense fallback={<DesktopNavFallback />}>
-            <DesktopNavLinks />
+            <DesktopNavLinks isAuthenticated={Boolean(user)} />
           </Suspense>
         </div>
 
@@ -204,6 +212,15 @@ export function Navbar({ user = null }: { user?: NavbarUser | null }) {
                   </div>
 
                   <div className="mt-1.5 flex flex-col gap-0.5">
+                    <Link
+                      href="/resumes"
+                      role="menuitem"
+                      onClick={() => setAccountMenuOpen(false)}
+                      className="rounded-xl px-3 py-2 text-sm font-medium text-[#202124] transition-colors hover:bg-[#E8F0FE] hover:text-[#1967D2]"
+                    >
+                      Resumes
+                    </Link>
+
                     <Link
                       href="/profile"
                       role="menuitem"
