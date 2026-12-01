@@ -177,8 +177,8 @@ export function ResumeUploadCard({
           role="status"
           className="mt-4 rounded-xl border border-[#FDD663] bg-[#FEF7E0] px-4 py-3 text-xs leading-relaxed text-[#B06000]"
         >
-          Cloudflare R2 environment variables (`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
-          `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`) are not configured in this environment.
+          Cloudflare R2 environment variables (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID,
+          R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME) are not configured in this environment.
         </div>
       )}
 
@@ -230,7 +230,7 @@ export function ResumeUploadCard({
             Drag and drop your PDF or DOCX resume here
           </p>
           <p className="mt-1 text-xs text-[#5F6368]">
-            Accepted formats: `.pdf`, `.docx` · Max size: 4 MB
+            Accepted formats: PDF, DOCX · Max size: 4 MB
           </p>
 
           <label

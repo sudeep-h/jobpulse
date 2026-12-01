@@ -35,20 +35,15 @@ async function ResumesContent() {
 
   return (
     <div className="space-y-6">
-      <div className="rounded-2xl border border-[#DADCE0] bg-white p-6 shadow-xs">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <span className="inline-flex items-center rounded-full bg-[#E8F0FE] px-3 py-1 text-xs font-medium text-[#1967D2]">
-              Private Cloudflare R2 · Deterministic Parsing
-            </span>
-            <h1 className="mt-3 text-2xl font-semibold tracking-tight text-[#202124]">
-              Resume Library
-            </h1>
-            <p className="mt-1 text-sm text-[#5F6368]">
-              Maintain multiple named resume versions, inspect extracted canonical skills, and
-              choose a default resume for matching.
-            </p>
-          </div>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-[#202124]">
+            Resume Library
+          </h1>
+          <p className="mt-1 text-sm text-[#5F6368]">
+            Manage multiple private resume versions, inspect extracted skills, and choose a default
+            resume for matching.
+          </p>
         </div>
       </div>
 
