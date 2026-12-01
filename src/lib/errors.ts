@@ -191,7 +191,7 @@ export function errorResponse(error: unknown, requestId?: string): NextResponse<
     },
   };
 
-  const headers = new Headers({ "Cache-Control": "no-store" });
+  const headers = new Headers({ "Cache-Control": "private, no-store" });
   if (requestId) {
     headers.set("X-Request-Id", requestId);
   }
