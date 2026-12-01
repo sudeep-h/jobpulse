@@ -8,12 +8,18 @@ export function Footer() {
           <span className="font-medium text-[#202124]">JobPulse</span> · Verified public ATS feeds
           (Greenhouse, Lever, Ashby) · Zero fabricated listings
         </p>
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-4">
           <Link href="/jobs" className="hover:text-[#1A73E8]">
             Browse Jobs
           </Link>
           <Link href="/companies" className="hover:text-[#1A73E8]">
             Companies
+          </Link>
+          <Link href="/privacy" className="hover:text-[#1A73E8]">
+            Privacy Policy
+          </Link>
+          <Link href="/terms" className="hover:text-[#1A73E8]">
+            Terms of Service
           </Link>
           <Link href="/api/health" className="hover:text-[#1A73E8]">
             System Health
