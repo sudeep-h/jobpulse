@@ -5,13 +5,14 @@ import { Suspense } from "react";
 import { JobCard } from "@/components/jobs/job-card";
 import { JobsFilterBar } from "@/components/jobs/jobs-filter-bar";
 import { JobsListSkeleton } from "@/components/ui/m3-skeletons";
+import { getApplicationStatusMapForJobs } from "@/lib/applications/service";
 import { getOptionalSession } from "@/lib/auth-guard";
 import {
   jobsFilterSchema,
   queryActiveJobs,
   type JobsFilterInput,
 } from "@/lib/jobs-query";
-import { computeMatchBadgesForUser } from "@/lib/matching/service";
+import { computeJobListMatchContext } from "@/lib/matching/service";
 
 export const metadata: Metadata = {
   title: "Jobs",
@@ -86,36 +87,80 @@ async function JobsDiscoveryContent({
     queryActiveJobs(filters),
     getOptionalSession(),
   ]);
-  const matchBadges = await computeMatchBadgesForUser(
-    session?.user?.id,
-    result.jobs.map((job) => job.id),
-  );
+
+  const userId = session?.user?.id;
+  const jobIds = result.jobs.map((job) => job.id);
+  const [matchContext, applicationStatuses] = await Promise.all([
+    computeJobListMatchContext(userId, jobIds),
+    getApplicationStatusMapForJobs(userId, jobIds),
+  ]);
+
+  const displayedJobs =
+    filters.sort === "match" && Object.keys(matchContext.badges).length > 0
+      ? [...result.jobs].sort(
+          (a, b) =>
+            (matchContext.badges[b.id]?.overallScore ?? -1) -
+            (matchContext.badges[a.id]?.overallScore ?? -1),
+        )
+      : result.jobs;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-[#202124]">
-            Live ATS Job Discovery
-          </h1>
-          <p className="mt-1 text-sm text-[#5F6368]">
-            {result.totalCount.toLocaleString("en-IN")} active verified openings across{" "}
-            {result.facets.companies.length} companies
-          </p>
-        </div>
-        <span className="text-xs text-[#5F6368]">
-          Page {result.page} of {result.totalPages}
-        </span>
-      </div>
-
+    <div className="space-y-5">
       <JobsFilterBar facets={result.facets} basePath="/jobs" />
 
-      {result.jobs.length === 0 ? (
+      {/* Results Summary & Resume Context Strip */}
+      <div className="flex flex-col gap-1.5 px-0.5 text-xs text-[#5F6368] sm:flex-row sm:items-center sm:justify-between">
+        <p>
+          Showing{" "}
+          <span className="font-semibold text-[#202124]">
+            {result.totalCount.toLocaleString("en-IN")}
+          </span>{" "}
+          verified IT openings
+          {result.totalPages > 1 && (
+            <span>
+              {" "}
+              · Page {result.page} of {result.totalPages}
+            </span>
+          )}
+        </p>
+
+        <div>
+          {matchContext.resumeLabel ? (
+            <span>
+              Scored against:{" "}
+              <Link
+                href="/resumes"
+                className="font-medium text-[#1A73E8] hover:underline"
+              >
+                {matchContext.resumeLabel}
+              </Link>
+            </span>
+          ) : userId ? (
+            <Link
+              href="/resumes"
+              className="font-medium text-[#1A73E8] hover:underline"
+            >
+              Upload a resume to see Match % scores →
+            </Link>
+          ) : (
+            <Link
+              href="/signin?callbackUrl=%2Fjobs"
+              className="font-medium text-[#1A73E8] hover:underline"
+            >
+              Sign in to score openings against your resume →
+            </Link>
+          )}
+        </div>
+      </div>
+
+      {displayedJobs.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-[#DADCE0] bg-white p-10 text-center">
-          <h2 className="text-base font-semibold text-[#202124]">No matching openings found</h2>
+          <h2 className="text-base font-semibold text-[#202124]">
+            No matching openings found
+          </h2>
           <p className="mx-auto mt-2 max-w-md text-sm text-[#5F6368]">
-            Try broadening your search keywords, clearing one of the active filters, or resetting to
-            view all live verified ATS jobs.
+            Try broadening your search keywords, clearing one of the active filters, or
+            resetting to view all live verified ATS jobs.
           </p>
           <Link
             href="/jobs"
@@ -125,9 +170,15 @@ async function JobsDiscoveryContent({
           </Link>
         </div>
       ) : (
-        <div className="space-y-3">
-          {result.jobs.map((job) => (
-            <JobCard key={job.id} job={job} matchSummary={matchBadges[job.id]} />
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {displayedJobs.map((job) => (
+            <JobCard
+              key={job.id}
+              job={job}
+              matchSummary={matchContext.badges[job.id]}
+              applicationStatus={applicationStatuses[job.id]}
+              isSignedIn={Boolean(userId)}
+            />
           ))}
         </div>
       )}
@@ -149,8 +200,8 @@ async function JobsDiscoveryContent({
           )}
 
           <span className="text-xs font-medium text-[#5F6368]">
-            Page {result.page} of {result.totalPages} ({result.totalCount.toLocaleString("en-IN")}{" "}
-            results)
+            Page {result.page} of {result.totalPages} (
+            {result.totalCount.toLocaleString("en-IN")} results)
           </span>
 
           {result.page < result.totalPages ? (

@@ -8,7 +8,7 @@ import { getPrisma } from "@/lib/prisma";
 export const EXPERIENCE_BANDS = ["0-2", "2-5", "5-8", "8+"] as const;
 export const DATE_POSTED_WINDOWS = ["24h", "7d", "30d"] as const;
 export const FRESHNESS_WINDOWS = ["6h", "24h", "7d"] as const;
-export const JOB_SORT_OPTIONS = ["newest", "verified", "company"] as const;
+export const JOB_SORT_OPTIONS = ["newest", "match", "verified", "company"] as const;
 
 const optionalBooleanParam = z.preprocess((value) => {
   if (value === undefined || value === null || value === "") return undefined;
@@ -391,6 +391,7 @@ export function buildJobsOrderBy(sort: JobSortOption): Prisma.JobOrderByWithRela
         { firstSeenAt: "desc" },
       ];
     case "newest":
+    case "match":
     default:
       return [
         { publishedAt: { sort: "desc", nulls: "last" } },

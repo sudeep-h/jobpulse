@@ -158,4 +158,5 @@ export interface BatchJobMatchSummary {
   tier: MatchTier;
   matchedCount: number;
   totalRequired: number;
+  matchedSkills?: string[];
 }

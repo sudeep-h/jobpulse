@@ -579,3 +579,40 @@ export async function getApplicationStatusForJob(
     stage: dbStatusToStage(row.status),
   };
 }
+
+/**
+ * Batched SSR helper for job listing grids (`/jobs`, `/companies/[slug]`):
+ * fetches tracked application statuses for all visible job cards in one query.
+ */
+export async function getApplicationStatusMapForJobs(
+  userId: string | undefined | null,
+  jobIds: string[],
+): Promise<Record<string, JobApplicationStatusDto>> {
+  if (!userId || jobIds.length === 0) {
+    return {};
+  }
+
+  const uniqueIds = Array.from(new Set(jobIds));
+  const prisma = getPrisma();
+  const rows = await prisma.application.findMany({
+    where: {
+      userId,
+      jobId: { in: uniqueIds },
+    },
+    select: {
+      id: true,
+      jobId: true,
+      status: true,
+    },
+  });
+
+  const map: Record<string, JobApplicationStatusDto> = {};
+  for (const row of rows) {
+    map[row.jobId] = {
+      tracked: true,
+      applicationId: row.id,
+      stage: dbStatusToStage(row.status),
+    };
+  }
+  return map;
+}
