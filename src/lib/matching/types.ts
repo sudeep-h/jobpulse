@@ -118,6 +118,40 @@ export interface JobMatchResponse {
   aiConfigured: boolean;
 }
 
+export interface ApplyKitBulletDiffDto {
+  originalBullet: string;
+  suggestedBullet: string;
+  targetSkill: string;
+  rationale: string;
+}
+
+export interface ApplyKitReferralDmDto {
+  subject: string;
+  message: string;
+}
+
+export interface ApplyReadyKitDto {
+  bulletDiffs: ApplyKitBulletDiffDto[];
+  referralDm: ApplyKitReferralDmDto;
+  recruiterPitch: string;
+  checklist: string[];
+}
+
+export interface ApplyKitResponseDto {
+  resume: {
+    id: string;
+    label: string;
+    isDefault: boolean;
+  };
+  kit: ApplyReadyKitDto | null;
+  fallbackChecklist: string[];
+  generatedAt: string | null;
+  aiQuota: AiQuotaStatus;
+  aiConfigured: boolean;
+  notice?: string;
+}
+
+
 export interface BatchJobMatchSummary {
   jobId: string;
   overallScore: number;

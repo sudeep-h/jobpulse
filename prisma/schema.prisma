@@ -486,6 +486,7 @@ model Application {
   status          ApplicationStatus @default(SAVED)
   matchScore      Float?            @map("match_score")
   appliedAt       DateTime?         @map("applied_at")
+  interviewAt     DateTime?         @map("interview_at")
   nextFollowUpAt  DateTime?         @map("next_follow_up_at")
   notes           String?           @db.Text
   createdAt       DateTime          @default(now()) @map("created_at")
@@ -501,6 +502,8 @@ model Application {
   @@index([userId])
   @@index([status])
   @@index([userId, status])
+  @@index([userId, updatedAt])
+  @@index([userId, nextFollowUpAt])
   @@map("applications")
 }
 
@@ -589,16 +592,18 @@ model LearningRoadmapItem {
 }
 
 model ResumeJobMatch {
-  id              String    @id @default(cuid())
-  userId          String    @map("user_id")
-  resumeVersionId String    @map("resume_version_id")
-  jobId           String    @map("job_id")
-  score           Int
-  breakdownJson   Json      @map("breakdown_json")
-  aiAnalysisJson  Json?     @map("ai_analysis_json")
-  aiGeneratedAt   DateTime? @map("ai_generated_at")
-  createdAt       DateTime  @default(now()) @map("created_at")
-  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
+  id                  String    @id @default(cuid())
+  userId              String    @map("user_id")
+  resumeVersionId     String    @map("resume_version_id")
+  jobId               String    @map("job_id")
+  score               Int
+  breakdownJson       Json      @map("breakdown_json")
+  aiAnalysisJson      Json?     @map("ai_analysis_json")
+  aiGeneratedAt       DateTime? @map("ai_generated_at")
+  applyKitJson        Json?     @map("apply_kit_json")
+  applyKitGeneratedAt DateTime? @map("apply_kit_generated_at")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at")
 
   user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   resumeVersion ResumeVersion @relation(fields: [resumeVersionId], references: [id], onDelete: Cascade)
@@ -606,6 +611,7 @@ model ResumeJobMatch {
 
   @@unique([resumeVersionId, jobId])
   @@index([userId, aiGeneratedAt])
+  @@index([userId, applyKitGeneratedAt])
   @@index([jobId])
   @@map("resume_job_matches")
 }
