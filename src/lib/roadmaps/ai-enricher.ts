@@ -128,7 +128,7 @@ ${itemLines}
 }
 
 /**
- * Call Gemini (`gemini-2.5-flash` by default) with a 15s timeout and strict Zod validation
+ * Call Gemini (`gemini-3.5-flash-lite` by default) with a 15s timeout and strict Zod validation
  * to tailor roadmap descriptions and mini-projects. Never throws on upstream failure.
  */
 export async function runRoadmapAiTailoring(params: {
@@ -272,7 +272,7 @@ function extractSkillNames(raw: Prisma.JsonValue): string[] {
 }
 
 /**
- * Optionally tailor an existing roadmap with Gemini (`gemini-2.5-flash`).
+ * Optionally tailor an existing roadmap with Gemini (`gemini-3.5-flash-lite`).
  * Cached via `aiEnrichedAt`: never re-runs if already enriched.
  */
 export async function enrichRoadmapWithAi(

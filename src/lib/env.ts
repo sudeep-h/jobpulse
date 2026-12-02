@@ -61,7 +61,7 @@ export const geminiEnvSchema = z.object({
   GEMINI_API_KEY: z.string().trim().min(1, "GEMINI_API_KEY is required"),
   GEMINI_MODEL: z.preprocess(
     (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
-    z.string().trim().min(1).default("gemini-2.5-flash"),
+    z.string().trim().min(1).default("gemini-3.5-flash-lite"),
   ),
 });
 

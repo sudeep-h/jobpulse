@@ -20,15 +20,15 @@ const PRIORITY_BADGE_STYLES: Record<
   { label: string; className: string }
 > = {
   P0_REQUIRED: {
-    label: "P0 Required",
+    label: "Must-Have",
     className: "bg-[#FCE8E6] text-[#C5221F]",
   },
   P1_TRANSFERABLE: {
-    label: "P1 Bridge",
+    label: "Skill Bridge",
     className: "bg-[#E8F0FE] text-[#1967D2]",
   },
   P2_PREFERRED: {
-    label: "P2 Preferred",
+    label: "Nice-to-Have",
     className: "bg-[#F1F3F4] text-[#5F6368]",
   },
 };
