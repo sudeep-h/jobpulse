@@ -5,7 +5,6 @@ import { Suspense } from "react";
 import { CompanyPulseTable } from "@/components/intelligence/company-pulse-table";
 import { DemandBreakdowns } from "@/components/intelligence/demand-breakdowns";
 import { IntelligenceKpis } from "@/components/intelligence/intelligence-kpis";
-import { VelocityChart } from "@/components/intelligence/velocity-chart";
 import { DetailPageSkeleton } from "@/components/ui/m3-skeletons";
 import { getMarketIntelligence } from "@/lib/intelligence/service";
 
@@ -73,8 +72,6 @@ async function IntelligenceContent() {
 
       <IntelligenceKpis kpis={data.kpis} />
 
-      <VelocityChart velocity14d={data.velocity14d} />
-
       <DemandBreakdowns
         topSkills={data.topSkills}
         topCities={data.topCities}
@@ -82,6 +79,7 @@ async function IntelligenceContent() {
         experienceBands={data.experienceBands}
         salaryInsights={data.salaryInsights}
         disclosedSalaryCount={data.kpis.disclosedSalaryCount}
+        velocity14d={data.velocity14d}
       />
 
       <CompanyPulseTable companies={data.companyVelocity} />

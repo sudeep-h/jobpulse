@@ -1,11 +1,28 @@
+"use client";
+
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import type { TooltipContentProps } from "recharts";
 import type {
   CityDemandDto,
   ExperienceBandDto,
+  PostingVelocityPointDto,
   SalaryInsightDto,
   SkillDemandDto,
   WorkModeSplitDto,
 } from "@/lib/intelligence/types";
+import { ChartFrame, ChartTooltipCard } from "@/components/intelligence/chart-frame";
+import { VelocityChart } from "@/components/intelligence/velocity-chart";
 
 interface DemandBreakdownsProps {
   topSkills: SkillDemandDto[];
@@ -14,14 +31,94 @@ interface DemandBreakdownsProps {
   experienceBands: ExperienceBandDto[];
   salaryInsights: SalaryInsightDto;
   disclosedSalaryCount: number;
+  velocity14d: PostingVelocityPointDto[];
 }
 
-const WORK_MODE_COLORS: Record<WorkModeSplitDto["workMode"], string> = {
-  REMOTE: "bg-[#137333]",
+const WORK_MODE_DOT_COLORS: Record<WorkModeSplitDto["workMode"], string> = {
+  REMOTE: "bg-[#1E8E3E]",
   HYBRID: "bg-[#1A73E8]",
   ONSITE: "bg-[#F9AB00]",
   UNSPECIFIED: "bg-[#BDC1C6]",
 };
+
+const EXPERIENCE_SHORT_LABELS: Record<ExperienceBandDto["band"], string> = {
+  "0-2": "0–2 yrs",
+  "2-5": "2–5 yrs",
+  "5-8": "5–8 yrs",
+  "8+": "8+ yrs",
+  unspecified: "Unlisted",
+};
+
+const EXPERIENCE_BAR_COLORS: Record<ExperienceBandDto["band"], string> = {
+  "0-2": "#93C5FD",
+  "2-5": "#60A5FA",
+  "5-8": "#1A73E8",
+  "8+": "#174EA6",
+  unspecified: "#CBD5E1",
+};
+
+function SkillTooltip({ active, payload }: TooltipContentProps) {
+  if (!active || !payload || payload.length === 0) return null;
+  const item = payload[0]?.payload as SkillDemandDto | undefined;
+  if (!item) return null;
+
+  return (
+    <ChartTooltipCard
+      title={item.skillName}
+      lines={[
+        {
+          label: "Active openings",
+          value: `${item.openJobsCount} (${item.sharePercent}%)`,
+          dotColor: "#1A73E8",
+        },
+        ...(item.category
+          ? [{ label: "Category", value: item.category }]
+          : []),
+      ]}
+      hint="Click bar to browse matching roles"
+    />
+  );
+}
+
+function CityTooltip({ active, payload }: TooltipContentProps) {
+  if (!active || !payload || payload.length === 0) return null;
+  const item = payload[0]?.payload as CityDemandDto | undefined;
+  if (!item) return null;
+
+  return (
+    <ChartTooltipCard
+      title={item.location}
+      lines={[
+        {
+          label: "Active openings",
+          value: `${item.openJobsCount} (${item.sharePercent}%)`,
+          dotColor: "#2563EB",
+        },
+      ]}
+      hint="Click bar to filter jobs by location"
+    />
+  );
+}
+
+function ExperienceTooltip({ active, payload }: TooltipContentProps) {
+  if (!active || !payload || payload.length === 0) return null;
+  const item = payload[0]?.payload as (ExperienceBandDto & { shortLabel: string }) | undefined;
+  if (!item) return null;
+
+  return (
+    <ChartTooltipCard
+      title={item.label}
+      lines={[
+        {
+          label: "Open roles",
+          value: `${item.count} (${item.percent}%)`,
+          dotColor: EXPERIENCE_BAR_COLORS[item.band],
+        },
+      ]}
+      hint={item.band === "unspecified" ? undefined : "Click bar to filter this band"}
+    />
+  );
+}
 
 export function DemandBreakdowns({
   topSkills,
@@ -30,278 +127,385 @@ export function DemandBreakdowns({
   experienceBands,
   salaryInsights,
   disclosedSalaryCount,
+  velocity14d,
 }: DemandBreakdownsProps) {
-  const maxSkillCount = Math.max(1, ...topSkills.map((s) => s.openJobsCount));
-  const maxCityCount = Math.max(1, ...topCities.map((c) => c.openJobsCount));
-  const maxExpCount = Math.max(1, ...experienceBands.map((b) => b.count));
+  const router = useRouter();
+
+  const displayedSkills = topSkills.slice(0, 10);
+  const displayedCities = topCities.slice(0, 8);
+  const displayedExperience = experienceBands
+    .filter((b) => b.band !== "unspecified" || b.count > 0)
+    .map((b) => ({
+      ...b,
+      shortLabel: EXPERIENCE_SHORT_LABELS[b.band],
+    }));
+
+  const primaryWorkModes = workModeSplit.filter(
+    (segment) => segment.workMode !== "UNSPECIFIED",
+  );
+  const unspecifiedWorkMode = workModeSplit.find(
+    (segment) => segment.workMode === "UNSPECIFIED",
+  );
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-      {/* Top 15 In-Demand Skills */}
-      <section
-        aria-label="Top in-demand IT skills"
-        className="rounded-2xl border border-[#DADCE0] bg-white p-6 space-y-4"
-      >
-        <div>
-          <h2 className="text-base font-semibold text-[#202124]">
-            Top In-Demand Skills
-          </h2>
-          <p className="mt-0.5 text-xs text-[#5F6368]">
-            Click any skill to filter matching active roles.
-          </p>
-        </div>
-
-        {topSkills.length === 0 ? (
-          <p className="text-sm text-[#5F6368]">No active skill demand data available yet.</p>
-        ) : (
-          <div className="space-y-2.5">
-            {topSkills.map((skill) => {
-              const barWidth = Math.round((skill.openJobsCount / maxSkillCount) * 100);
-              return (
-                <Link
-                  key={skill.normalizedSkill}
-                  href={`/jobs?skill=${encodeURIComponent(skill.skillName)}`}
-                  className="group block space-y-1 rounded-xl px-2 py-1 transition-colors hover:bg-[#F8F9FA]"
-                >
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-[#202124] group-hover:text-[#1A73E8]">
-                      {skill.skillName}
-                      {skill.category && (
-                        <span className="ml-1.5 text-[11px] font-normal text-[#5F6368]">
-                          · {skill.category}
-                        </span>
-                      )}
-                    </span>
-                    <span className="font-semibold text-[#3C4043]">
-                      {skill.openJobsCount} ({skill.sharePercent}%)
-                    </span>
-                  </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#F1F3F4]">
-                    <div
-                      style={{ width: `${Math.max(4, barWidth)}%` }}
-                      className="h-full rounded-full bg-[#1A73E8] transition-all"
-                    />
-                  </div>
-                </Link>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      {/* India City Demand + Work-Mode Split */}
-      <div className="space-y-6">
+    <div className="space-y-6">
+      {/* Row 1: Most Demanded Technologies + Top Hiring Locations in India */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <section
-          aria-label="City demand distribution"
-          className="rounded-2xl border border-[#DADCE0] bg-white p-6 space-y-4"
+          aria-label="Most demanded technologies"
+          className="rounded-2xl border border-[#DADCE0] bg-white p-6"
         >
-          <div>
+          <div className="mb-4">
             <h2 className="text-base font-semibold text-[#202124]">
-              City &amp; Hub Demand
+              Most Demanded Technologies
             </h2>
             <p className="mt-0.5 text-xs text-[#5F6368]">
-              Click any hub to open live roles in that location.
+              Required skill frequency across active ATS openings (click a bar to filter)
             </p>
           </div>
 
-          {topCities.length === 0 ? (
-            <p className="text-sm text-[#5F6368]">No active location data available yet.</p>
-          ) : (
-            <div className="space-y-2.5">
-              {topCities.map((city) => {
-                const barWidth = Math.round((city.openJobsCount / maxCityCount) * 100);
-                const href =
-                  city.location === "Remote"
-                    ? "/jobs?workMode=REMOTE"
-                    : `/jobs?location=${encodeURIComponent(city.location)}`;
-                return (
-                  <Link
-                    key={city.location}
-                    href={href}
-                    className="group block space-y-1 rounded-xl px-2 py-1 transition-colors hover:bg-[#F8F9FA]"
-                  >
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-[#202124] group-hover:text-[#1A73E8]">
-                        {city.location}
-                      </span>
-                      <span className="font-semibold text-[#3C4043]">
-                        {city.openJobsCount} ({city.sharePercent}%)
-                      </span>
-                    </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-[#F1F3F4]">
-                      <div
-                        style={{ width: `${Math.max(4, barWidth)}%` }}
-                        className="h-full rounded-full bg-[#1967D2] transition-all"
-                      />
-                    </div>
-                  </Link>
-                );
-              })}
+          {displayedSkills.length === 0 ? (
+            <div className="flex h-[290px] items-center justify-center rounded-xl bg-[#F8F9FA] text-sm text-[#5F6368]">
+              No active skill demand data available yet.
             </div>
+          ) : (
+            <ChartFrame heightClassName="h-[290px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={displayedSkills}
+                  layout="vertical"
+                  margin={{ top: 4, right: 16, left: 8, bottom: 0 }}
+                >
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    horizontal={false}
+                    stroke="#E8EAED"
+                  />
+                  <XAxis
+                    type="number"
+                    allowDecimals={false}
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fontSize: 11, fill: "#5F6368" }}
+                  />
+                  <YAxis
+                    type="category"
+                    dataKey="skillName"
+                    width={102}
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fontSize: 11, fill: "#3C4043", fontWeight: 500 }}
+                  />
+                  <Tooltip
+                    cursor={{ fill: "#F1F3F4" }}
+                    content={SkillTooltip}
+                  />
+                  <Bar
+                    dataKey="openJobsCount"
+                    radius={[0, 4, 4, 0]}
+                    barSize={18}
+                  >
+                    {displayedSkills.map((skill) => (
+                      <Cell
+                        key={skill.normalizedSkill}
+                        fill="#1A73E8"
+                        className="cursor-pointer transition-opacity hover:opacity-85"
+                        onClick={() =>
+                          router.push(
+                            `/jobs?skill=${encodeURIComponent(skill.skillName)}`,
+                          )
+                        }
+                      />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </ChartFrame>
           )}
         </section>
 
         <section
-          aria-label="Work-mode distribution"
-          className="rounded-2xl border border-[#DADCE0] bg-white p-6 space-y-4"
+          aria-label="Top hiring locations in India"
+          className="rounded-2xl border border-[#DADCE0] bg-white p-6"
         >
-          <div>
-            <h2 className="text-base font-semibold text-[#202124]">Work-Mode Split</h2>
+          <div className="mb-4">
+            <h2 className="text-base font-semibold text-[#202124]">
+              Top Hiring Locations in India
+            </h2>
             <p className="mt-0.5 text-xs text-[#5F6368]">
-              Distribution across Remote, Hybrid, Onsite, and unspecified ATS postings.
+              Active openings by city and remote availability (click a bar to filter)
             </p>
           </div>
 
-          <div className="flex h-3 w-full overflow-hidden rounded-full bg-[#F1F3F4]">
-            {workModeSplit
-              .filter((segment) => segment.count > 0)
-              .map((segment) => (
-                <div
-                  key={segment.workMode}
-                  title={`${segment.label}: ${segment.count} (${segment.percent}%)`}
-                  style={{ width: `${segment.percent}%` }}
-                  className={WORK_MODE_COLORS[segment.workMode]}
-                />
-              ))}
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-4">
-            {workModeSplit.map((segment) => (
-              <div
-                key={segment.workMode}
-                className="rounded-xl border border-[#DADCE0] bg-[#F8F9FA] p-2.5"
-              >
-                <div className="flex items-center gap-1.5">
-                  <span
-                    className={`h-2 w-2 rounded-full ${WORK_MODE_COLORS[segment.workMode]}`}
+          {displayedCities.length === 0 ? (
+            <div className="flex h-[290px] items-center justify-center rounded-xl bg-[#F8F9FA] text-sm text-[#5F6368]">
+              No active location data available yet.
+            </div>
+          ) : (
+            <ChartFrame heightClassName="h-[290px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={displayedCities}
+                  margin={{ top: 8, right: 12, left: -16, bottom: 6 }}
+                >
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    vertical={false}
+                    stroke="#E8EAED"
                   />
-                  <span className="font-medium text-[#5F6368]">{segment.label}</span>
-                </div>
-                <p className="mt-1 font-semibold text-[#202124]">
-                  {segment.count} ({segment.percent}%)
-                </p>
-              </div>
-            ))}
-          </div>
+                  <XAxis
+                    dataKey="location"
+                    axisLine={false}
+                    tickLine={false}
+                    interval={0}
+                    tick={{ fontSize: 11, fill: "#3C4043" }}
+                  />
+                  <YAxis
+                    allowDecimals={false}
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fontSize: 11, fill: "#5F6368" }}
+                  />
+                  <Tooltip
+                    cursor={{ fill: "#F1F3F4" }}
+                    content={CityTooltip}
+                  />
+                  <Bar
+                    dataKey="openJobsCount"
+                    radius={[4, 4, 0, 0]}
+                    maxBarSize={40}
+                  >
+                    {displayedCities.map((city) => {
+                      const href =
+                        city.location === "Remote"
+                          ? "/jobs?workMode=REMOTE"
+                          : `/jobs?location=${encodeURIComponent(city.location)}`;
+                      return (
+                        <Cell
+                          key={city.location}
+                          fill="#2563EB"
+                          className="cursor-pointer transition-opacity hover:opacity-85"
+                          onClick={() => router.push(href)}
+                        />
+                      );
+                    })}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </ChartFrame>
+          )}
         </section>
       </div>
 
-      {/* Experience Bands */}
-      <section
-        aria-label="Experience level distribution"
-        className="rounded-2xl border border-[#DADCE0] bg-white p-6 space-y-4"
-      >
-        <div>
-          <h2 className="text-base font-semibold text-[#202124]">
-            Experience Bands
-          </h2>
-          <p className="mt-0.5 text-xs text-[#5F6368]">
-            Breakdown of extracted experience requirements across active postings.
-          </p>
-        </div>
-
-        <div className="space-y-3">
-          {experienceBands.map((band) => {
-            const width = Math.round((band.count / maxExpCount) * 100);
-            const href =
-              band.band === "unspecified"
-                ? "/jobs"
-                : `/jobs?experience=${encodeURIComponent(band.band)}`;
-            return (
-              <Link
-                key={band.band}
-                href={href}
-                className="group block space-y-1 rounded-xl px-2 py-1 transition-colors hover:bg-[#F8F9FA]"
-              >
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-[#202124] group-hover:text-[#1A73E8]">
-                    {band.label}
-                  </span>
-                  <span className="font-semibold text-[#3C4043]">
-                    {band.count} ({band.percent}%)
-                  </span>
-                </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-[#F1F3F4]">
-                  <div
-                    style={{ width: band.count > 0 ? `${Math.max(4, width)}%` : "0%" }}
-                    className="h-full rounded-full bg-[#137333]"
-                  />
-                </div>
-              </Link>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Disclosed Compensation Insights */}
-      <section
-        aria-label="Disclosed compensation insights"
-        className="rounded-2xl border border-[#DADCE0] bg-white p-6 space-y-4"
-      >
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <h2 className="text-base font-semibold text-[#202124]">
-              Disclosed Compensation (INR LPA)
-            </h2>
-            <p className="mt-0.5 text-xs text-[#5F6368]">
-              Calculated strictly from ATS postings that explicitly disclose INR salary bands.
-            </p>
-          </div>
-          <span className="inline-flex shrink-0 items-center rounded-full bg-[#F1F3F4] px-2.5 py-0.5 text-[11px] font-medium text-[#5F6368]">
-            n = {salaryInsights.overall?.sampleSize ?? 0} INR
-          </span>
-        </div>
-
-        {!salaryInsights.overall ? (
-          <div className="rounded-xl border border-[#DADCE0] bg-[#F8F9FA] p-4 text-xs leading-relaxed text-[#5F6368]">
-            {disclosedSalaryCount > 0
-              ? `${disclosedSalaryCount} open roles disclose non-INR compensation; no INR LPA bands are currently present on active boards.`
-              : "Active ATS boards currently omit structured INR salary bands. JobPulse never fabricates salary estimates when employers do not disclose them."}
-          </div>
-        ) : (
-          <div className="space-y-4">
-            <div className="grid grid-cols-3 gap-3">
-              <div className="rounded-xl border border-[#DADCE0] bg-[#F8F9FA] p-3">
-                <p className="text-[11px] font-medium text-[#5F6368]">Min Disclosed</p>
-                <p className="mt-1 text-lg font-semibold text-[#202124]">
-                  ₹{salaryInsights.overall.minLpa} LPA
-                </p>
-              </div>
-              <div className="rounded-xl border border-[#CEEAD6] bg-[#E6F4EA] p-3">
-                <p className="text-[11px] font-medium text-[#137333]">Median</p>
-                <p className="mt-1 text-lg font-semibold text-[#137333]">
-                  ₹{salaryInsights.overall.medianLpa} LPA
-                </p>
-              </div>
-              <div className="rounded-xl border border-[#DADCE0] bg-[#F8F9FA] p-3">
-                <p className="text-[11px] font-medium text-[#5F6368]">Max Disclosed</p>
-                <p className="mt-1 text-lg font-semibold text-[#202124]">
-                  ₹{salaryInsights.overall.maxLpa} LPA
-                </p>
-              </div>
+      {/* Row 2: 3-column Bento — (Work Mode + Salary Insights) | Experience-Level | Job Openings Over Time */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <div className="flex flex-col gap-6">
+          {/* Work Mode Distribution */}
+          <section
+            aria-label="Work mode distribution"
+            className="rounded-2xl border border-[#DADCE0] bg-white p-6 space-y-4"
+          >
+            <div>
+              <h2 className="text-base font-semibold text-[#202124]">
+                Work Mode Distribution
+              </h2>
+              <p className="mt-0.5 text-xs text-[#5F6368]">
+                Remote vs. Hybrid vs. Onsite split
+              </p>
             </div>
 
-            {salaryInsights.byExperienceBand.length > 0 && (
-              <div className="space-y-2">
-                {salaryInsights.byExperienceBand.map((band) => (
+            <div className="flex h-3 w-full overflow-hidden rounded-full bg-[#F1F3F4]">
+              {workModeSplit
+                .filter((segment) => segment.count > 0)
+                .map((segment) => (
                   <div
-                    key={band.band}
-                    className="flex items-center justify-between rounded-xl border border-[#F1F3F4] px-3 py-2 text-xs"
-                  >
-                    <span className="font-medium text-[#202124]">
-                      {band.label}{" "}
-                      <span className="text-[11px] text-[#5F6368]">(n={band.sampleSize})</span>
-                    </span>
-                    <span className="font-semibold text-[#3C4043]">
-                      ₹{band.minLpa} – ₹{band.maxLpa} LPA (med ₹{band.medianLpa})
-                    </span>
-                  </div>
+                    key={segment.workMode}
+                    title={`${segment.label}: ${segment.count} (${segment.percent}%)`}
+                    style={{ width: `${segment.percent}%` }}
+                    className={WORK_MODE_DOT_COLORS[segment.workMode]}
+                  />
                 ))}
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5 text-xs">
+              {primaryWorkModes.map((segment) => (
+                <Link
+                  key={segment.workMode}
+                  href={`/jobs?workMode=${encodeURIComponent(segment.workMode)}`}
+                  className="rounded-xl border border-[#E8EAED] bg-[#F8F9FA] p-2.5 transition-colors hover:border-[#AECBFA] hover:bg-white"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`h-2 w-2 rounded-full ${WORK_MODE_DOT_COLORS[segment.workMode]}`}
+                    />
+                    <span className="font-medium text-[#5F6368]">{segment.label}</span>
+                  </div>
+                  <p className="mt-1.5 text-sm font-semibold text-[#202124]">
+                    {segment.count}{" "}
+                    <span className="text-[11px] font-normal text-[#5F6368]">
+                      ({segment.percent}%)
+                    </span>
+                  </p>
+                </Link>
+              ))}
+            </div>
+
+            {unspecifiedWorkMode && unspecifiedWorkMode.count > 0 && (
+              <p className="text-[11px] text-[#5F6368]">
+                + {unspecifiedWorkMode.count} roles ({unspecifiedWorkMode.percent}%) without a specified ATS work mode.
+              </p>
+            )}
+          </section>
+
+          {/* Salary Insights (INR LPA) */}
+          <section
+            aria-label="Salary insights in INR LPA"
+            className="flex-1 rounded-2xl border border-[#DADCE0] bg-white p-6 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold text-[#202124]">
+                  Salary Insights (INR LPA)
+                </h2>
+                <p className="mt-0.5 text-xs text-[#5F6368]">
+                  Calculated strictly from jobs with published compensation
+                </p>
+              </div>
+              <span className="inline-flex shrink-0 items-center rounded-full bg-[#F1F3F4] px-2.5 py-0.5 text-[11px] font-medium text-[#5F6368]">
+                n = {salaryInsights.overall?.sampleSize ?? 0} disclosed
+              </span>
+            </div>
+
+            {!salaryInsights.overall ? (
+              <div className="rounded-xl border border-[#E8EAED] bg-[#F8F9FA] p-4 text-xs leading-relaxed text-[#5F6368]">
+                {disclosedSalaryCount > 0
+                  ? `${disclosedSalaryCount} open roles disclose non-INR compensation; no INR LPA bands are currently present on active boards.`
+                  : "Active ATS boards currently omit structured INR salary bands. JobPulse never fabricates salary estimates when employers do not disclose them."}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="rounded-xl border border-[#E8EAED] bg-[#F8F9FA] p-3">
+                    <p className="text-[11px] font-medium text-[#5F6368]">
+                      Avg Disclosed Range
+                    </p>
+                    <p className="mt-1 text-lg font-semibold text-[#202124]">
+                      ₹{salaryInsights.overall.minLpa}–{salaryInsights.overall.maxLpa}L
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-[#5F6368]">
+                      Median ₹{salaryInsights.overall.medianLpa}L
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-[#CEEAD6] bg-[#E6F4EA] p-3">
+                    <p className="text-[11px] font-medium text-[#137333]">Top Band</p>
+                    <p className="mt-1 text-lg font-semibold text-[#137333]">
+                      Up to ₹{salaryInsights.overall.maxLpa}L
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-[#137333]/80">
+                      Across {salaryInsights.overall.sampleSize} INR roles
+                    </p>
+                  </div>
+                </div>
+
+                {salaryInsights.byExperienceBand.length > 0 && (
+                  <div className="space-y-1.5">
+                    {salaryInsights.byExperienceBand.slice(0, 3).map((band) => (
+                      <div
+                        key={band.band}
+                        className="flex items-center justify-between rounded-lg border border-[#F1F3F4] px-2.5 py-1.5 text-[11px]"
+                      >
+                        <span className="font-medium text-[#3C4043]">
+                          {EXPERIENCE_SHORT_LABELS[band.band as ExperienceBandDto["band"]] ?? band.label}{" "}
+                          (n={band.sampleSize})
+                        </span>
+                        <span className="font-semibold text-[#202124]">
+                          ₹{band.minLpa}–{band.maxLpa}L
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
+          </section>
+        </div>
+
+        {/* Experience-Level Distribution */}
+        <section
+          aria-label="Experience-level distribution"
+          className="flex h-full flex-col justify-between rounded-2xl border border-[#DADCE0] bg-white p-6"
+        >
+          <div className="mb-4">
+            <h2 className="text-base font-semibold text-[#202124]">
+              Experience-Level Distribution
+            </h2>
+            <p className="mt-0.5 text-xs text-[#5F6368]">
+              Demand across career stages
+            </p>
           </div>
-        )}
-      </section>
+
+          {displayedExperience.every((b) => b.count === 0) ? (
+            <div className="flex h-[270px] items-center justify-center rounded-xl bg-[#F8F9FA] text-xs text-[#5F6368]">
+              No experience breakdown available yet.
+            </div>
+          ) : (
+            <ChartFrame heightClassName="h-[290px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={displayedExperience}
+                  margin={{ top: 8, right: 8, left: -20, bottom: 0 }}
+                >
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    vertical={false}
+                    stroke="#E8EAED"
+                  />
+                  <XAxis
+                    dataKey="shortLabel"
+                    axisLine={false}
+                    tickLine={false}
+                    interval={0}
+                    tick={{ fontSize: 11, fill: "#3C4043" }}
+                  />
+                  <YAxis
+                    allowDecimals={false}
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fontSize: 11, fill: "#5F6368" }}
+                  />
+                  <Tooltip
+                    cursor={{ fill: "#F1F3F4" }}
+                    content={ExperienceTooltip}
+                  />
+                  <Bar dataKey="count" radius={[4, 4, 0, 0]} maxBarSize={42}>
+                    {displayedExperience.map((band) => (
+                      <Cell
+                        key={band.band}
+                        fill={EXPERIENCE_BAR_COLORS[band.band]}
+                        className={
+                          band.band === "unspecified"
+                            ? ""
+                            : "cursor-pointer transition-opacity hover:opacity-85"
+                        }
+                        onClick={() => {
+                          if (band.band !== "unspecified") {
+                            router.push(
+                              `/jobs?experience=${encodeURIComponent(band.band)}`,
+                            );
+                          }
+                        }}
+                      />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </ChartFrame>
+          )}
+        </section>
+
+        {/* Job Openings Over Time (14-day Area Chart) */}
+        <VelocityChart velocity14d={velocity14d} />
+      </div>
     </div>
   );
 }

@@ -1,7 +1,25 @@
+"use client";
+
+import { useState } from "react";
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import type { TooltipContentProps } from "recharts";
 import type { PostingVelocityPointDto } from "@/lib/intelligence/types";
+import { ChartFrame, ChartTooltipCard } from "@/components/intelligence/chart-frame";
 
 interface VelocityChartProps {
   velocity14d: PostingVelocityPointDto[];
+}
+
+interface VelocityChartRow extends PostingVelocityPointDto {
+  label: string;
 }
 
 function formatDayLabel(isoDate: string): string {
@@ -14,93 +32,173 @@ function formatDayLabel(isoDate: string): string {
   }).format(date);
 }
 
-export function VelocityChart({ velocity14d }: VelocityChartProps) {
-  const maxDaily = Math.max(
-    1,
-    ...velocity14d.map((point) => Math.max(point.opened + point.reposted, point.closed)),
+function VelocityTooltip({
+  active,
+  payload,
+}: TooltipContentProps) {
+  if (!active || !payload || payload.length === 0) return null;
+  const point = payload[0]?.payload as VelocityChartRow | undefined;
+  if (!point) return null;
+
+  return (
+    <ChartTooltipCard
+      title={point.label}
+      lines={[
+        { label: "Opened", value: String(point.opened), dotColor: "#1A73E8" },
+        { label: "Reposted", value: String(point.reposted), dotColor: "#F9AB00" },
+        { label: "Closed", value: String(point.closed), dotColor: "#80868B" },
+      ]}
+    />
   );
+}
+
+export function VelocityChart({ velocity14d }: VelocityChartProps) {
+  const [mode, setMode] = useState<"openings" | "pulse">("openings");
+
+  const chartData: VelocityChartRow[] = velocity14d.map((point) => ({
+    ...point,
+    label: formatDayLabel(point.date),
+  }));
+
   const totalOpened = velocity14d.reduce((sum, p) => sum + p.opened, 0);
-  const totalClosed = velocity14d.reduce((sum, p) => sum + p.closed, 0);
   const totalReposted = velocity14d.reduce((sum, p) => sum + p.reposted, 0);
+  const totalClosed = velocity14d.reduce((sum, p) => sum + p.closed, 0);
 
   return (
     <section
-      aria-label="14-Day Hiring Velocity and ATS Pulse"
-      className="rounded-2xl border border-[#DADCE0] bg-white p-6 space-y-5"
+      aria-label="Job openings over time"
+      className="flex h-full flex-col justify-between rounded-2xl border border-[#DADCE0] bg-white p-6"
     >
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="text-base font-semibold text-[#202124]">
-            14-Day Hiring Velocity &amp; ATS Pulse
-          </h2>
-          <p className="mt-0.5 text-xs text-[#5F6368]">
-            Daily roles opened, closed, and reposted across verified company ATS feeds (UTC).
-          </p>
+      <div className="space-y-3">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-[#202124]">
+              Job Openings Over Time
+            </h2>
+            <p className="mt-0.5 text-xs text-[#5F6368]">
+              Ingestion velocity by posting window (14d UTC)
+            </p>
+          </div>
+
+          <div
+            role="group"
+            aria-label="Velocity chart mode"
+            className="inline-flex shrink-0 rounded-full border border-[#DADCE0] bg-[#F8F9FA] p-0.5 text-[11px] font-medium"
+          >
+            <button
+              type="button"
+              onClick={() => setMode("openings")}
+              className={`rounded-full px-2.5 py-0.5 transition-colors ${
+                mode === "openings"
+                  ? "bg-white text-[#1A73E8] shadow-2xs"
+                  : "text-[#5F6368] hover:text-[#202124]"
+              }`}
+            >
+              Openings
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode("pulse")}
+              className={`rounded-full px-2.5 py-0.5 transition-colors ${
+                mode === "pulse"
+                  ? "bg-white text-[#1A73E8] shadow-2xs"
+                  : "text-[#5F6368] hover:text-[#202124]"
+              }`}
+            >
+              All Pulse
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-xs">
-          <span className="inline-flex items-center gap-1.5 text-[#3C4043]">
-            <span className="h-2.5 w-2.5 rounded-xs bg-[#1A73E8]" />
+        <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#5F6368]">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-[#1A73E8]" />
             Opened ({totalOpened})
           </span>
-          <span className="inline-flex items-center gap-1.5 text-[#3C4043]">
-            <span className="h-2.5 w-2.5 rounded-xs bg-[#F9AB00]" />
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-[#F9AB00]" />
             Reposted ({totalReposted})
           </span>
-          <span className="inline-flex items-center gap-1.5 text-[#3C4043]">
-            <span className="h-2.5 w-2.5 rounded-xs bg-[#DADCE0]" />
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-[#80868B]" />
             Closed ({totalClosed})
           </span>
         </div>
       </div>
 
-      <div className="grid grid-cols-14 items-end gap-1.5 sm:gap-2 pt-2">
-        {velocity14d.map((point) => {
-          const openedTotal = point.opened + point.reposted;
-          const openedHeightPct = Math.round((openedTotal / maxDaily) * 100);
-          const closedHeightPct = Math.round((point.closed / maxDaily) * 100);
-          const repostRatio =
-            openedTotal > 0 ? Math.round((point.reposted / openedTotal) * 100) : 0;
-          const label = formatDayLabel(point.date);
-          const tooltip = `${label}: ${point.opened} opened, ${point.reposted} reposted, ${point.closed} closed`;
-
-          return (
-            <div
-              key={point.date}
-              title={tooltip}
-              className="group flex flex-col items-center gap-2"
-            >
-              <div className="flex h-36 w-full items-end justify-center gap-0.5 sm:gap-1 rounded-lg bg-[#F8F9FA] px-0.5 py-1">
-                <div
-                  className="relative flex w-1/2 max-w-[14px] flex-col justify-end overflow-hidden rounded-t-sm bg-[#1A73E8] transition-all group-hover:opacity-90"
-                  style={{
-                    height: openedTotal > 0 ? `${Math.max(8, openedHeightPct)}%` : "2px",
-                    opacity: openedTotal > 0 ? 1 : 0.2,
-                  }}
-                >
-                  {point.reposted > 0 && (
-                    <div
-                      className="w-full bg-[#F9AB00]"
-                      style={{ height: `${repostRatio}%` }}
-                    />
-                  )}
-                </div>
-
-                <div
-                  className="w-1/2 max-w-[14px] rounded-t-sm bg-[#BDC1C6] transition-all group-hover:bg-[#80868B]"
-                  style={{
-                    height: point.closed > 0 ? `${Math.max(8, closedHeightPct)}%` : "2px",
-                    opacity: point.closed > 0 ? 1 : 0.25,
-                  }}
+      <div className="mt-4 flex-1">
+        {chartData.length === 0 ? (
+          <div className="flex h-[270px] items-center justify-center rounded-xl bg-[#F8F9FA] text-xs text-[#5F6368]">
+            No velocity data available yet.
+          </div>
+        ) : (
+          <ChartFrame heightClassName="h-[270px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart
+                data={chartData}
+                margin={{ top: 10, right: 8, left: -20, bottom: 0 }}
+              >
+                <defs>
+                  <linearGradient id="jobPulseVelocityFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#1A73E8" stopOpacity={0.22} />
+                    <stop offset="95%" stopColor="#1A73E8" stopOpacity={0.01} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  vertical={false}
+                  stroke="#E8EAED"
                 />
-              </div>
-
-              <span className="text-[10px] font-medium text-[#5F6368] whitespace-nowrap">
-                {label.split(" ")[0]}
-              </span>
-            </div>
-          );
-        })}
+                <XAxis
+                  dataKey="label"
+                  axisLine={false}
+                  tickLine={false}
+                  minTickGap={18}
+                  tick={{ fontSize: 11, fill: "#5F6368" }}
+                />
+                <YAxis
+                  allowDecimals={false}
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fontSize: 11, fill: "#5F6368" }}
+                />
+                <Tooltip content={VelocityTooltip} />
+                <Area
+                  type="monotone"
+                  dataKey="opened"
+                  name="Opened"
+                  stroke="#1A73E8"
+                  strokeWidth={2.25}
+                  fill="url(#jobPulseVelocityFill)"
+                  activeDot={{ r: 4, fill: "#1A73E8", stroke: "#FFFFFF", strokeWidth: 2 }}
+                />
+                {mode === "pulse" && (
+                  <>
+                    <Area
+                      type="monotone"
+                      dataKey="reposted"
+                      name="Reposted"
+                      stroke="#F9AB00"
+                      strokeWidth={1.75}
+                      fillOpacity={0}
+                      dot={false}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="closed"
+                      name="Closed"
+                      stroke="#80868B"
+                      strokeWidth={1.75}
+                      strokeDasharray="4 4"
+                      fillOpacity={0}
+                      dot={false}
+                    />
+                  </>
+                )}
+              </AreaChart>
+            </ResponsiveContainer>
+          </ChartFrame>
+        )}
       </div>
     </section>
   );
