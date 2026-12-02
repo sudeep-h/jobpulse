@@ -5,6 +5,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { TrackJobButton } from "@/components/applications/track-job-button";
 import { JobCard } from "@/components/jobs/job-card";
+import { JobPulseBadge } from "@/components/jobs/job-pulse-badge";
 import { ApplyKitPanel } from "@/components/matching/apply-kit-panel";
 import {
   JobMatchPanel,
@@ -224,6 +225,7 @@ async function JobDetailContent({ paramsPromise }: { paramsPromise: Promise<{ id
               <span className="rounded-full bg-[#E6F4EA] px-3 py-0.5 text-xs font-medium text-[#137333]">
                 {verifiedFreshness}
               </span>
+              {job.pulse && <JobPulseBadge pulse={job.pulse} className="px-3 py-0.5 text-xs" />}
             </div>
 
             <h1 className="text-2xl font-semibold tracking-tight text-[#202124] sm:text-3xl">

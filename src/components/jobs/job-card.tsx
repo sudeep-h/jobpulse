@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { JobPulseBadge } from "@/components/jobs/job-pulse-badge";
 import { MatchBadge } from "@/components/matching/match-badge";
 import {
   formatDisclosedSalary,
@@ -86,6 +87,7 @@ export function JobCard({
             <span className="inline-flex items-center rounded-full bg-[#F1F3F4] px-2.5 py-0.5 text-[11px] text-[#5F6368]">
               {freshnessLabel}
             </span>
+            {job.pulse && <JobPulseBadge pulse={job.pulse} />}
             {matchSummary && (
               <MatchBadge score={matchSummary.overallScore} tier={matchSummary.tier} />
             )}

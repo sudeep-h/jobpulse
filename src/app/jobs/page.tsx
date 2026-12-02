@@ -38,6 +38,8 @@ function parseJobFilters(raw: SearchParamsRecord): JobsFilterInput {
     company: pickFirst(raw.company),
     experience: pickFirst(raw.experience),
     datePosted: pickFirst(raw.datePosted),
+    freshness: pickFirst(raw.freshness),
+    hideGhostRisk: pickFirst(raw.hideGhostRisk),
     hasSalary: pickFirst(raw.hasSalary),
     sort: pickFirst(raw.sort),
     page: pickFirst(raw.page),
@@ -62,6 +64,8 @@ function buildPageHref(filters: JobsFilterInput, targetPage: number): string {
   if (filters.skill) params.set("skill", filters.skill);
   if (filters.experience) params.set("experience", filters.experience);
   if (filters.datePosted) params.set("datePosted", filters.datePosted);
+  if (filters.freshness) params.set("freshness", filters.freshness);
+  if (filters.hideGhostRisk) params.set("hideGhostRisk", "true");
   if (filters.hasSalary) params.set("hasSalary", "true");
   if (filters.sort !== "newest") params.set("sort", filters.sort);
   if (targetPage > 1) params.set("page", String(targetPage));
