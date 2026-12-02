@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { getGeminiEnv, isGeminiConfigured } from "@/lib/env";
-import { logger } from "@/lib/logger";
+import { callGeminiJson } from "@/lib/gemini";
 import type {
   AiDeepAnalysis,
   DeterministicMatchResult,
@@ -10,7 +9,6 @@ import type {
 
 const MAX_RESUME_CHARS = 10000;
 const MAX_JOB_DESC_CHARS = 8000;
-const GEMINI_TIMEOUT_MS = 15000;
 
 export const aiDeepAnalysisSchema = z.object({
   fitVerdict: z.enum(["Strong Fit", "Good Fit", "Stretch Role", "Significant Gap"]),
@@ -44,17 +42,6 @@ export type AiAnalyzerResult =
       code: "UNCONFIGURED" | "RATE_LIMITED" | "TIMEOUT" | "UPSTREAM_ERROR";
       message: string;
     };
-
-function stripJsonCodeFence(raw: string): string {
-  const trimmed = raw.trim();
-  if (trimmed.startsWith("```")) {
-    return trimmed
-      .replace(/^```(?:json)?\s*/i, "")
-      .replace(/\s*```$/, "")
-      .trim();
-  }
-  return trimmed;
-}
 
 function buildGeminiPrompt(params: {
   resume: MatchResumeInput;
@@ -109,101 +96,21 @@ export async function runAiDeepAnalysis(params: {
   job: MatchJobInput;
   deterministicResult: DeterministicMatchResult;
 }): Promise<AiAnalyzerResult> {
-  if (!isGeminiConfigured()) {
-    return {
-      ok: false,
-      code: "UNCONFIGURED",
-      message: "AI deep analysis is not configured in this environment.",
-    };
+  const result = await callGeminiJson({
+    prompt: buildGeminiPrompt(params),
+    schema: aiDeepAnalysisSchema,
+    featureLabel: "Gemini AI deep analysis",
+    unconfiguredMessage: "AI deep analysis is not configured in this environment.",
+    unavailableMessage:
+      "AI deep analysis is temporarily unavailable. Deterministic match remains active.",
+  });
+
+  if (!result.ok) {
+    return result;
   }
 
-  const { GEMINI_API_KEY, GEMINI_MODEL } = getGeminiEnv();
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    GEMINI_MODEL,
-  )}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
-
-  const prompt = buildGeminiPrompt(params);
-
-  try {
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.2,
-          responseMimeType: "application/json",
-        },
-      }),
-    });
-
-    if (response.status === 429) {
-      return {
-        ok: false,
-        code: "RATE_LIMITED",
-        message: "AI analysis provider is temporarily rate-limited. Please try again shortly.",
-      };
-    }
-
-    if (!response.ok) {
-      logger.warn("Gemini AI deep analysis returned non-OK status", {
-        status: response.status,
-        model: GEMINI_MODEL,
-      });
-      return {
-        ok: false,
-        code: "UPSTREAM_ERROR",
-        message: "AI deep analysis is temporarily unavailable. Deterministic match remains active.",
-      };
-    }
-
-    const payload = (await response.json()) as {
-      candidates?: Array<{
-        content?: { parts?: Array<{ text?: string }> };
-      }>;
-    };
-
-    const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawText) {
-      return {
-        ok: false,
-        code: "UPSTREAM_ERROR",
-        message: "AI analysis returned an empty response. Deterministic match remains active.",
-      };
-    }
-
-    const parsedJson = JSON.parse(stripJsonCodeFence(rawText)) as unknown;
-    const validated = aiDeepAnalysisSchema.safeParse(parsedJson);
-    if (!validated.success) {
-      logger.warn("Gemini AI analysis failed strict Zod schema validation", {
-        issues: validated.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`),
-      });
-      return {
-        ok: false,
-        code: "UPSTREAM_ERROR",
-        message: "AI analysis output could not be validated. Deterministic match remains active.",
-      };
-    }
-
-    return {
-      ok: true,
-      analysis: validated.data,
-    };
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "TimeoutError") {
-      return {
-        ok: false,
-        code: "TIMEOUT",
-        message: "AI deep analysis timed out. Please try again in a moment.",
-      };
-    }
-
-    logger.warn("Gemini AI deep analysis request failed", { err: error });
-    return {
-      ok: false,
-      code: "UPSTREAM_ERROR",
-      message: "Unable to reach AI deep analysis service right now.",
-    };
-  }
+  return {
+    ok: true,
+    analysis: result.data,
+  };
 }

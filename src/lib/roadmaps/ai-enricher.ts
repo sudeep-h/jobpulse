@@ -1,13 +1,13 @@
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { assertOwnership } from "@/lib/auth-guard";
-import { getGeminiEnv, isGeminiConfigured } from "@/lib/env";
+import { isGeminiConfigured } from "@/lib/env";
 import {
   NotFoundError,
   RateLimitError,
   ServiceUnavailableError,
 } from "@/lib/errors";
-import { logger } from "@/lib/logger";
+import { callGeminiJson } from "@/lib/gemini";
 import { getPrisma } from "@/lib/prisma";
 import {
   mapRoadmapToDetailDto,
@@ -15,7 +15,6 @@ import {
 } from "@/lib/roadmaps/mapper";
 import type { RoadmapDetailDto } from "@/lib/roadmaps/types";
 
-const GEMINI_TIMEOUT_MS = 15000;
 const MAX_JOB_DESC_CHARS = 5000;
 const MAX_RESUME_CHARS = 5000;
 
@@ -41,17 +40,6 @@ export type RoadmapAiTailorResult =
       code: "UNCONFIGURED" | "RATE_LIMITED" | "TIMEOUT" | "UPSTREAM_ERROR";
       message: string;
     };
-
-function stripJsonCodeFence(raw: string): string {
-  const trimmed = raw.trim();
-  if (trimmed.startsWith("```")) {
-    return trimmed
-      .replace(/^```(?:json)?\s*/i, "")
-      .replace(/\s*```$/, "")
-      .trim();
-  }
-  return trimmed;
-}
 
 function buildTailoringPrompt(params: {
   roadmapTitle: string;
@@ -156,103 +144,23 @@ export async function runRoadmapAiTailoring(params: {
     suggestedProject: string;
   }>;
 }): Promise<RoadmapAiTailorResult> {
-  if (!isGeminiConfigured()) {
-    return {
-      ok: false,
-      code: "UNCONFIGURED",
-      message: "Gemini AI tailoring is not configured in this environment.",
-    };
+  const result = await callGeminiJson({
+    prompt: buildTailoringPrompt(params),
+    schema: roadmapAiEnrichmentSchema,
+    featureLabel: "Gemini roadmap tailoring",
+    unconfiguredMessage: "Gemini AI tailoring is not configured in this environment.",
+    unavailableMessage:
+      "AI tailoring is temporarily unavailable. Your deterministic study plan remains active.",
+  });
+
+  if (!result.ok) {
+    return result;
   }
 
-  const { GEMINI_API_KEY, GEMINI_MODEL } = getGeminiEnv();
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    GEMINI_MODEL,
-  )}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
-
-  const prompt = buildTailoringPrompt(params);
-
-  try {
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.2,
-          responseMimeType: "application/json",
-        },
-      }),
-    });
-
-    if (response.status === 429) {
-      return {
-        ok: false,
-        code: "RATE_LIMITED",
-        message: "AI tailoring provider is temporarily rate-limited. Please try again shortly.",
-      };
-    }
-
-    if (!response.ok) {
-      logger.warn("Gemini roadmap tailoring returned non-OK status", {
-        status: response.status,
-        model: GEMINI_MODEL,
-      });
-      return {
-        ok: false,
-        code: "UPSTREAM_ERROR",
-        message: "AI tailoring is temporarily unavailable. Your deterministic study plan remains active.",
-      };
-    }
-
-    const body = (await response.json()) as {
-      candidates?: Array<{
-        content?: { parts?: Array<{ text?: string }> };
-      }>;
-    };
-
-    const rawText = body.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawText) {
-      return {
-        ok: false,
-        code: "UPSTREAM_ERROR",
-        message: "AI tailoring returned an empty response.",
-      };
-    }
-
-    const parsedJson = JSON.parse(stripJsonCodeFence(rawText)) as unknown;
-    const validated = roadmapAiEnrichmentSchema.safeParse(parsedJson);
-    if (!validated.success) {
-      logger.warn("Gemini roadmap tailoring failed Zod validation", {
-        issues: validated.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`),
-      });
-      return {
-        ok: false,
-        code: "UPSTREAM_ERROR",
-        message: "AI tailoring output could not be validated.",
-      };
-    }
-
-    return {
-      ok: true,
-      payload: validated.data,
-    };
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "TimeoutError") {
-      return {
-        ok: false,
-        code: "TIMEOUT",
-        message: "AI tailoring timed out. Please try again in a moment.",
-      };
-    }
-
-    logger.warn("Gemini roadmap tailoring request failed", { err: error });
-    return {
-      ok: false,
-      code: "UPSTREAM_ERROR",
-      message: "Unable to reach AI tailoring service right now.",
-    };
-  }
+  return {
+    ok: true,
+    payload: result.data,
+  };
 }
 
 function extractSkillNames(raw: Prisma.JsonValue): string[] {
