@@ -19,6 +19,8 @@ const FILTER_LABELS: Record<string, string> = {
   skill: "Skill",
   experience: "Experience",
   datePosted: "Posted",
+  freshness: "ATS Pulse",
+  hideGhostRisk: "Ghost Filter",
   hasSalary: "Salary",
   provider: "ATS",
 };
@@ -105,7 +107,14 @@ export function JobsFilterBar({
     activeChips.push({
       key,
       label: FILTER_LABELS[key] ?? key,
-      value: key === "hasSalary" ? "Disclosed only" : value,
+      value:
+        key === "hasSalary"
+          ? "Disclosed only"
+          : key === "hideGhostRisk"
+            ? "Hide likely ghost"
+            : key === "freshness" && value === "6h"
+              ? "Just Opened (< 6h)"
+              : value,
     });
   }
 
@@ -255,6 +264,44 @@ export function JobsFilterBar({
           />
           <span>Disclosed salary</span>
         </label>
+      </div>
+
+      {/* ATS Pulse Quick Filter Toggles */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium text-[#5F6368]">ATS Pulse:</span>
+        <button
+          type="button"
+          onClick={() =>
+            updateParam(
+              "freshness",
+              searchParams.get("freshness") === "6h" ? null : "6h",
+            )
+          }
+          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+            searchParams.get("freshness") === "6h"
+              ? "border-[#137333] bg-[#E6F4EA] text-[#137333]"
+              : "border-[#DADCE0] bg-white text-[#3C4043] hover:bg-[#F1F3F4]"
+          }`}
+        >
+          Just Opened (&lt; 6h)
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            updateParam(
+              "hideGhostRisk",
+              searchParams.get("hideGhostRisk") !== "true",
+            )
+          }
+          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+            searchParams.get("hideGhostRisk") === "true"
+              ? "border-[#1A73E8] bg-[#E8F0FE] text-[#1967D2]"
+              : "border-[#DADCE0] bg-white text-[#3C4043] hover:bg-[#F1F3F4]"
+          }`}
+        >
+          Hide Likely Ghost
+        </button>
       </div>
 
       {activeChips.length > 0 && (

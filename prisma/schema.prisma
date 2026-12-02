@@ -104,6 +104,12 @@ enum SkillProficiency {
   EXPERT
 }
 
+enum JobLifecycleEventType {
+  OPENED
+  REPOSTED
+  CLOSED
+}
+
 // ============================================================================
 // 1-5: Users, Profiles, Resumes, Versions, Skills
 // ============================================================================
@@ -294,8 +300,9 @@ model Company {
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @updatedAt @map("updated_at")
 
-  jobSources JobSource[]
-  jobs       Job[]
+  jobSources      JobSource[]
+  jobs            Job[]
+  lifecycleEvents JobLifecycleEvent[]
 
   @@index([name])
   @@map("companies")
@@ -363,20 +370,25 @@ model Job {
   lastSeenAt         DateTime       @default(now()) @map("last_seen_at")
   lastVerifiedAt     DateTime?      @map("last_verified_at")
   missingRunCount    Int            @default(0) @map("missing_run_count")
+  repostCount        Int            @default(0) @map("repost_count")
+  lastReopenedAt     DateTime?      @map("last_reopened_at")
   contentHash        String         @map("content_hash")
   createdAt          DateTime       @default(now()) @map("created_at")
   updatedAt          DateTime       @updatedAt @map("updated_at")
 
-  company          Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  jobSource        JobSource         @relation(fields: [jobSourceId], references: [id], onDelete: Cascade)
+  company          Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  jobSource        JobSource           @relation(fields: [jobSourceId], references: [id], onDelete: Cascade)
   skills           JobSkill[]
   savedBy          SavedJob[]
   applications     Application[]
   resumeJobMatches ResumeJobMatch[]
   learningRoadmaps LearningRoadmap[]
+  lifecycleEvents  JobLifecycleEvent[]
 
   @@unique([jobSourceId, externalId])
   @@index([companyId, fingerprint])
+  @@index([companyId, status])
+  @@index([status, firstSeenAt])
   @@index([title])
   @@index([companyId])
   @@index([city, country])
@@ -614,4 +626,34 @@ model ResumeJobMatch {
   @@index([userId, applyKitGeneratedAt])
   @@index([jobId])
   @@map("resume_job_matches")
+}
+
+model JobLifecycleEvent {
+  id        String                @id @default(cuid())
+  jobId     String                @map("job_id")
+  companyId String                @map("company_id")
+  eventType JobLifecycleEventType @map("event_type")
+  createdAt DateTime              @default(now()) @map("created_at")
+
+  job     Job     @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, createdAt])
+  @@index([eventType, createdAt])
+  @@index([jobId, createdAt])
+  @@map("job_lifecycle_events")
+}
+
+model MarketSnapshot {
+  id             String   @id @default(cuid())
+  snapshotKey    String   @unique @map("snapshot_key")
+  ingestionRunId String?  @map("ingestion_run_id")
+  totalOpenJobs  Int      @map("total_open_jobs")
+  freshJobs24h   Int      @map("fresh_jobs_24h")
+  ghostRiskCount Int      @map("ghost_risk_count")
+  payloadJson    Json     @map("payload_json")
+  generatedAt    DateTime @default(now()) @map("generated_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@map("market_snapshots")
 }

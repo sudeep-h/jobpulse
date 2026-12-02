@@ -270,27 +270,63 @@ export function buildJobFingerprint(companyId: string, title: string, locationRa
   return `${companyId}::${normalizedTitle}::${normalizedLocation}`;
 }
 
+function normalizeWhitespace(value: string): string {
+  return value.trim().replace(/\s+/g, " ");
+}
+
+/**
+ * Deterministic SHA-256 content hash over normalized whitespace-trimmed job fields.
+ * Supports both concise `{ title, normalizedLocation, description }` and full normalized payloads.
+ */
 export function computeJobContentHash(input: {
   title: string;
-  locationRaw: string;
-  workMode: string;
-  employmentType: string;
-  descriptionText: string;
-  salaryMin: number | null;
-  salaryMax: number | null;
-  salaryCurrency: string | null;
+  normalizedLocation?: string;
+  locationRaw?: string;
+  workMode?: string;
+  employmentType?: string;
+  description?: string;
+  descriptionText?: string;
+  salaryMin?: number | null;
+  salaryMax?: number | null;
+  salaryCurrency?: string | null;
 }): string {
+  const normalizedTitle = normalizeWhitespace(input.title);
+  const normalizedLocation = normalizeWhitespace(
+    input.normalizedLocation ?? input.locationRaw ?? "",
+  );
+  const normalizedDescription = normalizeWhitespace(
+    input.description ?? input.descriptionText ?? "",
+  );
+
+  if (
+    input.workMode === undefined &&
+    input.employmentType === undefined &&
+    input.salaryMin === undefined &&
+    input.salaryMax === undefined &&
+    input.salaryCurrency === undefined
+  ) {
+    return createHash("sha256")
+      .update(
+        JSON.stringify([
+          normalizedTitle,
+          normalizedLocation,
+          normalizedDescription,
+        ]),
+      )
+      .digest("hex");
+  }
+
   return createHash("sha256")
     .update(
       JSON.stringify([
-        input.title,
-        input.locationRaw,
-        input.workMode,
-        input.employmentType,
-        input.descriptionText,
-        input.salaryMin,
-        input.salaryMax,
-        input.salaryCurrency,
+        normalizedTitle,
+        normalizedLocation,
+        input.workMode ?? "",
+        input.employmentType ?? "",
+        normalizedDescription,
+        input.salaryMin ?? null,
+        input.salaryMax ?? null,
+        input.salaryCurrency ?? null,
       ]),
     )
     .digest("hex");

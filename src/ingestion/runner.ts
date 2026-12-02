@@ -2,15 +2,24 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { ashbyAdapter } from "@/ingestion/adapters/ashby";
 import { greenhouseAdapter } from "@/ingestion/adapters/greenhouse";
 import { leverAdapter } from "@/ingestion/adapters/lever";
-import { normalizeRawJob } from "@/ingestion/normalizer";
+import { normalizeRawJob, normalizeTitleText } from "@/ingestion/normalizer";
 import type {
   ATSAdapter,
   JobSourceConfig,
   NormalizedJobInput,
   SupportedAtsProvider,
 } from "@/ingestion/types";
+import { buildAndPersistMarketSnapshot } from "@/lib/intelligence/snapshot-builder";
 import { logger } from "@/lib/logger";
 import { getPrisma } from "@/lib/prisma";
+
+const REPOST_LOOKBACK_MS = 90 * 86_400_000;
+
+function buildRoleLocationKey(title: string, locationRaw: string): string {
+  const normTitle = normalizeTitleText(title);
+  const normLoc = locationRaw.trim().toLowerCase().replace(/\s+/g, " ");
+  return `${normTitle}::${normLoc}`;
+}
 
 const ADAPTERS: Record<SupportedAtsProvider, ATSAdapter> = {
   GREENHOUSE: greenhouseAdapter,
@@ -26,6 +35,10 @@ export interface ExistingJobRecord {
   contentHash: string;
   status: "ACTIVE" | "EXPIRED" | "CLOSED";
   missingRunCount: number;
+  normalizedTitle?: string;
+  locationRaw?: string;
+  repostCount?: number;
+  updatedAt?: Date;
 }
 
 export interface ConservativeClosurePlan {
@@ -63,6 +76,7 @@ export function computeConservativeClosureUpdates(
 }
 
 export interface SourceIngestionResult {
+  runId?: string;
   sourceId: string;
   companyName: string;
   provider: SupportedAtsProvider;
@@ -176,7 +190,7 @@ export async function ingestSingleSource(
 
     const dedupedBatch = deduplicateNormalizedBatch(normalizedJobs);
 
-    // Load all existing company jobs once for fast O(1) primary + secondary dedup
+    // Load all existing company jobs once for fast O(1) primary + secondary dedup & repost detection
     const existingCompanyJobs = await prisma.job.findMany({
       where: { companyId: source.companyId },
       select: {
@@ -187,32 +201,88 @@ export async function ingestSingleSource(
         contentHash: true,
         status: true,
         missingRunCount: true,
+        normalizedTitle: true,
+        locationRaw: true,
+        repostCount: true,
+        updatedAt: true,
       },
     });
 
     const bySourceExternal = new Map<string, ExistingJobRecord>();
     const byFingerprint = new Map<string, ExistingJobRecord>();
+    const recentlyClosedByKey = new Map<string, ExistingJobRecord>();
+    const ninetyDaysAgoMs = startedAt.getTime() - REPOST_LOOKBACK_MS;
 
     for (const row of existingCompanyJobs) {
       if (row.jobSourceId === source.id) {
         bySourceExternal.set(row.externalId, row);
       }
-      if (!byFingerprint.has(row.fingerprint) || row.jobSourceId === source.id) {
+      if (
+        row.status === "ACTIVE" &&
+        (!byFingerprint.has(row.fingerprint) || row.jobSourceId === source.id)
+      ) {
         byFingerprint.set(row.fingerprint, row);
+      }
+      if (row.status === "CLOSED") {
+        const closedWithin90d =
+          !row.updatedAt || row.updatedAt.getTime() >= ninetyDaysAgoMs;
+        if (closedWithin90d) {
+          const roleKey =
+            row.normalizedTitle && row.locationRaw
+              ? buildRoleLocationKey(row.normalizedTitle, row.locationRaw)
+              : row.fingerprint;
+          const prev = recentlyClosedByKey.get(roleKey);
+          if (!prev || (row.repostCount ?? 0) > (prev.repostCount ?? 0)) {
+            recentlyClosedByKey.set(roleKey, row);
+          }
+          recentlyClosedByKey.set(row.fingerprint, row);
+        }
       }
     }
 
-    const toInsert: NormalizedJobInput[] = [];
+    const toInsert: Array<{
+      job: NormalizedJobInput;
+      repostCount: number;
+      lastReopenedAt: Date | null;
+      eventType: "OPENED" | "REPOSTED";
+    }> = [];
     const toTouchIds: string[] = [];
-    const toUpdate: Array<{ id: string; job: NormalizedJobInput }> = [];
+    const toUpdate: Array<{
+      id: string;
+      job: NormalizedJobInput;
+      wasClosed: boolean;
+      previousRepostCount: number;
+    }> = [];
     const seenJobIds = new Set<string>();
+    const lifecycleEventsToCreate: Array<{
+      jobId: string;
+      companyId: string;
+      eventType: "OPENED" | "REPOSTED" | "CLOSED";
+    }> = [];
 
     for (const job of dedupedBatch) {
       const existing =
         bySourceExternal.get(job.externalId) ?? byFingerprint.get(job.fingerprint);
 
       if (!existing) {
-        toInsert.push(job);
+        const roleKey = buildRoleLocationKey(job.title, job.locationRaw);
+        const priorClosed =
+          recentlyClosedByKey.get(roleKey) ?? recentlyClosedByKey.get(job.fingerprint);
+        if (priorClosed) {
+          toInsert.push({
+            job,
+            repostCount: (priorClosed.repostCount ?? 0) + 1,
+            lastReopenedAt: startedAt,
+            eventType: "REPOSTED",
+          });
+        } else {
+          toInsert.push({
+            job,
+            repostCount: 0,
+            lastReopenedAt: null,
+            eventType: "OPENED",
+          });
+        }
         continue;
       }
 
@@ -226,7 +296,12 @@ export async function ingestSingleSource(
         existing.externalId !== job.externalId;
 
       if (needsDataUpdate) {
-        toUpdate.push({ id: existing.id, job });
+        toUpdate.push({
+          id: existing.id,
+          job,
+          wasClosed: existing.status === "CLOSED",
+          previousRepostCount: existing.repostCount ?? 0,
+        });
       } else {
         toTouchIds.push(existing.id);
       }
@@ -235,7 +310,7 @@ export async function ingestSingleSource(
     // 1. Bulk insert brand new jobs + skills
     if (toInsert.length > 0) {
       const insertedRows = await prisma.job.createManyAndReturn({
-        data: toInsert.map((job) => ({
+        data: toInsert.map(({ job, repostCount, lastReopenedAt }) => ({
           companyId: source.companyId,
           jobSourceId: source.id,
           externalId: job.externalId,
@@ -268,6 +343,8 @@ export async function ingestSingleSource(
           lastSeenAt: startedAt,
           lastVerifiedAt: startedAt,
           missingRunCount: 0,
+          repostCount,
+          lastReopenedAt,
           contentHash: job.contentHash,
         })),
         select: { id: true, externalId: true },
@@ -277,10 +354,15 @@ export async function ingestSingleSource(
       jobsInserted = insertedRows.length;
       const insertedIdByExternal = new Map(insertedRows.map((r) => [r.externalId, r.id]));
 
-      const newSkillRows = toInsert.flatMap((job) => {
+      const newSkillRows = toInsert.flatMap(({ job, eventType }) => {
         const jobId = insertedIdByExternal.get(job.externalId);
         if (!jobId) return [];
         seenJobIds.add(jobId);
+        lifecycleEventsToCreate.push({
+          jobId,
+          companyId: source.companyId,
+          eventType,
+        });
         return job.skills.map((skill) => ({
           jobId,
           skillName: skill.skillName,
@@ -310,7 +392,7 @@ export async function ingestSingleSource(
       });
     }
 
-    // 3. Update changed or reopened jobs
+    // 3. Update changed or reopened jobs (never overwrite firstSeenAt)
     for (const item of toUpdate) {
       await prisma.job.update({
         where: { id: item.id },
@@ -346,8 +428,22 @@ export async function ingestSingleSource(
           lastVerifiedAt: startedAt,
           missingRunCount: 0,
           contentHash: item.job.contentHash,
+          ...(item.wasClosed
+            ? {
+                repostCount: item.previousRepostCount + 1,
+                lastReopenedAt: startedAt,
+              }
+            : {}),
         },
       });
+
+      if (item.wasClosed) {
+        lifecycleEventsToCreate.push({
+          jobId: item.id,
+          companyId: source.companyId,
+          eventType: "REPOSTED",
+        });
+      }
 
       await prisma.jobSkill.deleteMany({ where: { jobId: item.id } });
       if (item.job.skills.length > 0) {
@@ -388,6 +484,22 @@ export async function ingestSingleSource(
         },
       });
       jobsClosed = closurePlan.closeIds.length;
+      for (const closedJobId of closurePlan.closeIds) {
+        lifecycleEventsToCreate.push({
+          jobId: closedJobId,
+          companyId: source.companyId,
+          eventType: "CLOSED",
+        });
+      }
+    }
+
+    if (
+      lifecycleEventsToCreate.length > 0 &&
+      typeof prisma.jobLifecycleEvent?.createMany === "function"
+    ) {
+      await prisma.jobLifecycleEvent.createMany({
+        data: lifecycleEventsToCreate,
+      });
     }
 
     const completedAt = new Date();
@@ -418,6 +530,7 @@ export async function ingestSingleSource(
     });
 
     return {
+      runId: runRecord.id,
       sourceId: source.id,
       companyName: source.companyName,
       provider: source.provider,
@@ -618,6 +731,8 @@ export async function runAllIngestion(
 
   const totalClosed = results.reduce((sum, r) => sum + r.jobsClosed, 0);
   await recordAggregateSnapshot(prisma, totalClosed);
+  const lastRunId = results.findLast((r) => Boolean(r.runId))?.runId ?? null;
+  await buildAndPersistMarketSnapshot(lastRunId, prisma);
 
   const completedAt = new Date();
   const summary: FullIngestionSummary = {

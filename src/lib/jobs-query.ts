@@ -1,10 +1,13 @@
 import { Prisma, type AtsProvider, type JobStatus, type WorkMode } from "@prisma/client";
 import { cache } from "react";
 import { z } from "zod";
+import { computeJobPulseSignals, STALE_AGE_HOURS } from "@/lib/intelligence/pulse";
+import type { JobPulseDto } from "@/lib/intelligence/types";
 import { getPrisma } from "@/lib/prisma";
 
 export const EXPERIENCE_BANDS = ["0-2", "2-5", "5-8", "8+"] as const;
 export const DATE_POSTED_WINDOWS = ["24h", "7d", "30d"] as const;
+export const FRESHNESS_WINDOWS = ["6h", "24h", "7d"] as const;
 export const JOB_SORT_OPTIONS = ["newest", "verified", "company"] as const;
 
 const optionalBooleanParam = z.preprocess((value) => {
@@ -48,6 +51,11 @@ export const jobsFilterSchema = z
       (v) => (v === "" ? undefined : v),
       z.enum(DATE_POSTED_WINDOWS).optional(),
     ),
+    freshness: z.preprocess(
+      (v) => (v === "" ? undefined : v),
+      z.enum(FRESHNESS_WINDOWS).optional(),
+    ),
+    hideGhostRisk: optionalBooleanParam,
     hasSalary: optionalBooleanParam,
     sort: z.preprocess(
       (v) => (v === "" || v === undefined ? "newest" : v),
@@ -67,6 +75,8 @@ export const jobsFilterSchema = z
     company: parsed.company,
     experience: parsed.experience,
     datePosted: parsed.datePosted,
+    freshness: parsed.freshness,
+    hideGhostRisk: parsed.hideGhostRisk,
     hasSalary: parsed.hasSalary,
     sort: parsed.sort,
     page: parsed.page,
@@ -101,6 +111,7 @@ export interface PublicJobItem {
   firstSeenAt: string;
   lastSeenAt: string;
   lastVerifiedAt: string | null;
+  pulse: JobPulseDto;
   skills: string[];
   totalSkillCount: number;
 }
@@ -151,6 +162,7 @@ export interface JobDetailResult {
   firstSeenAt: string;
   lastSeenAt: string;
   lastVerifiedAt: string | null;
+  pulse: JobPulseDto;
   company: {
     id: string;
     name: string;
@@ -196,18 +208,22 @@ export interface DashboardStatsResult {
  * Searches across title, company name, location, and extracted skills.
  */
 export function buildJobsWhereClause(
-  filters: Pick<
-    JobsFilterInput,
-    | "q"
-    | "location"
-    | "country"
-    | "workMode"
-    | "provider"
-    | "skill"
-    | "company"
-    | "experience"
-    | "datePosted"
-    | "hasSalary"
+  filters: Partial<
+    Pick<
+      JobsFilterInput,
+      | "q"
+      | "location"
+      | "country"
+      | "workMode"
+      | "provider"
+      | "skill"
+      | "company"
+      | "experience"
+      | "datePosted"
+      | "freshness"
+      | "hideGhostRisk"
+      | "hasSalary"
+    >
   >,
   now = new Date(),
 ): Prisma.JobWhereInput {
@@ -332,6 +348,31 @@ export function buildJobsWhereClause(
     });
   }
 
+  if (filters.freshness) {
+    const freshnessHoursMap: Record<(typeof FRESHNESS_WINDOWS)[number], number> = {
+      "6h": 6,
+      "24h": 24,
+      "7d": 24 * 7,
+    };
+    const cutoff = new Date(
+      now.getTime() - freshnessHoursMap[filters.freshness] * 3_600_000,
+    );
+    andClauses.push({ firstSeenAt: { gte: cutoff } });
+  }
+
+  if (filters.hideGhostRisk === true) {
+    const staleCutoff = new Date(now.getTime() - STALE_AGE_HOURS * 3_600_000);
+    andClauses.push({
+      repostCount: { lt: 2 },
+      NOT: {
+        AND: [
+          { firstSeenAt: { lt: staleCutoff } },
+          { repostCount: { gte: 1 } },
+        ],
+      },
+    });
+  }
+
   return andClauses.length === 1 ? andClauses[0] : { AND: andClauses };
 }
 
@@ -379,6 +420,7 @@ function mapJobRowToPublicItem(row: {
   firstSeenAt: Date;
   lastSeenAt: Date;
   lastVerifiedAt: Date | null;
+  repostCount?: number;
   company: { name: string; slug: string; careersUrl: string | null };
   jobSource: { provider: AtsProvider };
   skills: Array<{ skillName: string }>;
@@ -409,6 +451,10 @@ function mapJobRowToPublicItem(row: {
     firstSeenAt: row.firstSeenAt.toISOString(),
     lastSeenAt: row.lastSeenAt.toISOString(),
     lastVerifiedAt: row.lastVerifiedAt ? row.lastVerifiedAt.toISOString() : null,
+    pulse: computeJobPulseSignals({
+      firstSeenAt: row.firstSeenAt,
+      repostCount: row.repostCount ?? 0,
+    }),
     skills: row.skills.map((s) => s.skillName),
     totalSkillCount: row._count?.skills ?? row.skills.length,
   };
@@ -601,6 +647,10 @@ export const getJobDetailById = cache(async (id: string): Promise<JobDetailResul
     firstSeenAt: row.firstSeenAt.toISOString(),
     lastSeenAt: row.lastSeenAt.toISOString(),
     lastVerifiedAt: row.lastVerifiedAt ? row.lastVerifiedAt.toISOString() : null,
+    pulse: computeJobPulseSignals({
+      firstSeenAt: row.firstSeenAt,
+      repostCount: row.repostCount ?? 0,
+    }),
     company: row.company,
     source: {
       provider: row.jobSource.provider,
