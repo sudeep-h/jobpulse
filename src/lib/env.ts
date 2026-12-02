@@ -56,6 +56,15 @@ export const cronEnvSchema = z.object({
   CRON_SECRET: z.string().trim().min(16, "CRON_SECRET must be at least 16 characters"),
 });
 
+/** Schema for optional Gemini AI deep match analysis. */
+export const geminiEnvSchema = z.object({
+  GEMINI_API_KEY: z.string().trim().min(1, "GEMINI_API_KEY is required"),
+  GEMINI_MODEL: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.string().trim().min(1).default("gemini-2.5-flash"),
+  ),
+});
+
 /** Complete server environment schema combining all JobPulse subsystems. */
 export const serverEnvSchema = databaseEnvSchema
   .merge(authEnvSchema)
@@ -67,6 +76,7 @@ export type AuthEnv = z.infer<typeof authEnvSchema>;
 export type R2Env = z.infer<typeof r2EnvSchema>;
 export type OptionalEnv = z.infer<typeof optionalEnvSchema>;
 export type CronEnv = z.infer<typeof cronEnvSchema>;
+export type GeminiEnv = z.infer<typeof geminiEnvSchema>;
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
 
 function formatZodIssues(issues: z.core.$ZodIssue[]): string {
@@ -143,6 +153,16 @@ export function getOptionalEnv(source: NodeJS.ProcessEnv = process.env): Optiona
 /** Validate and return CRON_SECRET for scheduled ingestion endpoints. */
 export function getCronEnv(source: NodeJS.ProcessEnv = process.env): CronEnv {
   return parseSection(cronEnvSchema, source, "cron");
+}
+
+/** Validate and return Gemini AI configuration for on-demand deep analysis. */
+export function getGeminiEnv(source: NodeJS.ProcessEnv = process.env): GeminiEnv {
+  return parseSection(geminiEnvSchema, source, "gemini");
+}
+
+/** Non-throwing check indicating whether Gemini AI deep analysis is configured. */
+export function isGeminiConfigured(source: NodeJS.ProcessEnv = process.env): boolean {
+  return geminiEnvSchema.safeParse(source).success;
 }
 
 /** Reset cached environment (intended for tests). */

@@ -5,11 +5,13 @@ import { Suspense } from "react";
 import { JobCard } from "@/components/jobs/job-card";
 import { JobsFilterBar } from "@/components/jobs/jobs-filter-bar";
 import { JobsListSkeleton } from "@/components/ui/m3-skeletons";
+import { getOptionalSession } from "@/lib/auth-guard";
 import {
   jobsFilterSchema,
   queryActiveJobs,
   type JobsFilterInput,
 } from "@/lib/jobs-query";
+import { computeMatchBadgesForUser } from "@/lib/matching/service";
 
 export const metadata: Metadata = {
   title: "Jobs",
@@ -76,7 +78,14 @@ async function JobsDiscoveryContent({
   await connection();
   const rawParams = await searchParamsPromise;
   const filters = parseJobFilters(rawParams);
-  const result = await queryActiveJobs(filters);
+  const [result, session] = await Promise.all([
+    queryActiveJobs(filters),
+    getOptionalSession(),
+  ]);
+  const matchBadges = await computeMatchBadgesForUser(
+    session?.user?.id,
+    result.jobs.map((job) => job.id),
+  );
 
   return (
     <div className="space-y-6">
@@ -114,7 +123,7 @@ async function JobsDiscoveryContent({
       ) : (
         <div className="space-y-3">
           {result.jobs.map((job) => (
-            <JobCard key={job.id} job={job} />
+            <JobCard key={job.id} job={job} matchSummary={matchBadges[job.id]} />
           ))}
         </div>
       )}

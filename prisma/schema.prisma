@@ -119,6 +119,7 @@ model User {
   savedJobs        SavedJob[]
   applications     Application[]
   learningRoadmaps LearningRoadmap[]
+  resumeJobMatches ResumeJobMatch[]
 
   @@map("users")
 }
@@ -236,9 +237,10 @@ model ResumeVersion {
   createdAt            DateTime  @default(now()) @map("created_at")
   updatedAt            DateTime  @default(now()) @updatedAt @map("updated_at")
 
-  resume       Resume        @relation(fields: [resumeId], references: [id], onDelete: Cascade)
-  skills       ResumeSkill[]
-  applications Application[]
+  resume           Resume           @relation(fields: [resumeId], references: [id], onDelete: Cascade)
+  skills           ResumeSkill[]
+  applications     Application[]
+  resumeJobMatches ResumeJobMatch[]
 
   @@unique([resumeId, versionNumber])
   @@index([resumeId])
@@ -358,11 +360,12 @@ model Job {
   createdAt          DateTime       @default(now()) @map("created_at")
   updatedAt          DateTime       @updatedAt @map("updated_at")
 
-  company      Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  jobSource    JobSource     @relation(fields: [jobSourceId], references: [id], onDelete: Cascade)
-  skills       JobSkill[]
-  savedBy      SavedJob[]
-  applications Application[]
+  company          Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  jobSource        JobSource        @relation(fields: [jobSourceId], references: [id], onDelete: Cascade)
+  skills           JobSkill[]
+  savedBy          SavedJob[]
+  applications     Application[]
+  resumeJobMatches ResumeJobMatch[]
 
   @@unique([jobSourceId, externalId])
   @@index([companyId, fingerprint])
@@ -555,4 +558,26 @@ model LearningRoadmapItem {
   @@index([status])
   @@index([userId])
   @@map("learning_roadmap_items")
+}
+
+model ResumeJobMatch {
+  id              String    @id @default(cuid())
+  userId          String    @map("user_id")
+  resumeVersionId String    @map("resume_version_id")
+  jobId           String    @map("job_id")
+  score           Int
+  breakdownJson   Json      @map("breakdown_json")
+  aiAnalysisJson  Json?     @map("ai_analysis_json")
+  aiGeneratedAt   DateTime? @map("ai_generated_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resumeVersion ResumeVersion @relation(fields: [resumeVersionId], references: [id], onDelete: Cascade)
+  job           Job           @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([resumeVersionId, jobId])
+  @@index([userId, aiGeneratedAt])
+  @@index([jobId])
+  @@map("resume_job_matches")
 }
