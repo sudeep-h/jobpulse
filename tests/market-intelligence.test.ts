@@ -266,4 +266,121 @@ describe("Market Intelligence Snapshot Builder & Cached Service", () => {
     expect(builtOnDemand.kpis.totalOpenJobs).toBe(3);
     expect(emptySetup.upsertSpy).toHaveBeenCalledTimes(1);
   });
+
+  it("excludes non-India cities and unspecified locations from Top Hiring Locations in India", async () => {
+    const now = new Date("2026-12-02T12:00:00.000Z");
+    const mixedJobs = [
+      {
+        id: "in-1",
+        companyId: "c1",
+        workMode: "HYBRID",
+        city: "Bengaluru",
+        country: "India",
+        experienceMinYears: 2,
+        experienceMaxYears: 5,
+        salaryMin: null,
+        salaryMax: null,
+        salaryMinInr: null,
+        salaryMaxInr: null,
+        salaryCurrency: null,
+        salaryInterval: null,
+        firstSeenAt: now,
+        repostCount: 0,
+        company: { id: "c1", name: "Razorpay", slug: "razorpay" },
+        skills: [],
+      },
+      {
+        id: "in-2",
+        companyId: "c1",
+        workMode: "REMOTE",
+        city: null,
+        country: "India",
+        experienceMinYears: null,
+        experienceMaxYears: null,
+        salaryMin: null,
+        salaryMax: null,
+        salaryMinInr: null,
+        salaryMaxInr: null,
+        salaryCurrency: null,
+        salaryInterval: null,
+        firstSeenAt: now,
+        repostCount: 0,
+        company: { id: "c1", name: "Razorpay", slug: "razorpay" },
+        skills: [],
+      },
+      {
+        id: "in-unspecified",
+        companyId: "c1",
+        workMode: "UNKNOWN",
+        city: null,
+        country: "India",
+        experienceMinYears: null,
+        experienceMaxYears: null,
+        salaryMin: null,
+        salaryMax: null,
+        salaryMinInr: null,
+        salaryMaxInr: null,
+        salaryCurrency: null,
+        salaryInterval: null,
+        firstSeenAt: now,
+        repostCount: 0,
+        company: { id: "c1", name: "Razorpay", slug: "razorpay" },
+        skills: [],
+      },
+      {
+        id: "us-1",
+        companyId: "c1",
+        workMode: "ONSITE",
+        city: "San Francisco",
+        country: "United States",
+        experienceMinYears: null,
+        experienceMaxYears: null,
+        salaryMin: null,
+        salaryMax: null,
+        salaryMinInr: null,
+        salaryMaxInr: null,
+        salaryCurrency: null,
+        salaryInterval: null,
+        firstSeenAt: now,
+        repostCount: 0,
+        company: { id: "c1", name: "Razorpay", slug: "razorpay" },
+        skills: [],
+      },
+      {
+        id: "ie-1",
+        companyId: "c1",
+        workMode: "HYBRID",
+        city: "Dublin",
+        country: "Ireland",
+        experienceMinYears: null,
+        experienceMaxYears: null,
+        salaryMin: null,
+        salaryMax: null,
+        salaryMinInr: null,
+        salaryMaxInr: null,
+        salaryCurrency: null,
+        salaryInterval: null,
+        firstSeenAt: now,
+        repostCount: 0,
+        company: { id: "c1", name: "Razorpay", slug: "razorpay" },
+        skills: [],
+      },
+    ];
+
+    const prisma = {
+      job: { findMany: vi.fn(async () => mixedJobs) },
+      jobLifecycleEvent: { findMany: vi.fn(async () => []) },
+      marketSnapshot: {
+        findUnique: vi.fn(async () => null),
+        upsert: vi.fn(async ({ create }: { create: Record<string, unknown> }) => create),
+      },
+    } as unknown as PrismaClient;
+
+    const snapshot = await buildAndPersistMarketSnapshot(null, prisma, now);
+
+    expect(snapshot.topCities.map((c) => c.location)).toEqual([
+      "Bengaluru",
+      "Remote",
+    ]);
+  });
 });

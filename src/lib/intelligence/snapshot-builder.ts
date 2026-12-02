@@ -36,21 +36,25 @@ function toUtcDateKey(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
-function normalizeCityBucket(job: {
+const NON_CITY_REGION_LABEL_RE =
+  /\b(india|asean|apac|emea|anywhere|global|unspecified)\b/i;
+
+function normalizeIndiaLocationBucket(job: {
   city: string | null;
   country: string;
   workMode: string;
-}): string {
-  if (job.city?.trim()) {
-    return job.city.trim();
+}): string | null {
+  if (job.country.trim().toLowerCase() !== "india") {
+    return null;
+  }
+  const trimmedCity = job.city?.trim();
+  if (trimmedCity && !NON_CITY_REGION_LABEL_RE.test(trimmedCity)) {
+    return trimmedCity;
   }
   if (job.workMode === "REMOTE") {
     return "Remote";
   }
-  if (job.country && job.country !== "Unknown") {
-    return job.country;
-  }
-  return "Unspecified";
+  return null;
 }
 
 function classifyExperienceBand(
@@ -244,12 +248,14 @@ export async function buildAndPersistMarketSnapshot(
       workModeCounts.UNSPECIFIED += 1;
     }
 
-    const cityBucket = normalizeCityBucket({
+    const indiaLocation = normalizeIndiaLocationBucket({
       city: job.city,
       country: job.country,
       workMode: mode,
     });
-    cityCounts.set(cityBucket, (cityCounts.get(cityBucket) ?? 0) + 1);
+    if (indiaLocation) {
+      cityCounts.set(indiaLocation, (cityCounts.get(indiaLocation) ?? 0) + 1);
+    }
 
     const expBand = classifyExperienceBand(
       job.experienceMinYears,

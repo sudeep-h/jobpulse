@@ -278,8 +278,8 @@ export function DemandBreakdowns({
                     {displayedCities.map((city) => {
                       const href =
                         city.location === "Remote"
-                          ? "/jobs?workMode=REMOTE"
-                          : `/jobs?location=${encodeURIComponent(city.location)}`;
+                          ? "/jobs?country=India&workMode=REMOTE"
+                          : `/jobs?country=India&location=${encodeURIComponent(city.location)}`;
                       return (
                         <Cell
                           key={city.location}

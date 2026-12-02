@@ -18,7 +18,6 @@ const NAV_ITEMS = [
   { href: "/", label: "Dashboard" },
   { href: "/jobs", label: "Jobs" },
   { href: "/companies", label: "Companies" },
-  { href: "/intelligence", label: "Intelligence" },
 ];
 
 function DesktopNavLinks({ isAuthenticated }: { isAuthenticated: boolean }) {
