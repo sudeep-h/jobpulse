@@ -158,16 +158,18 @@ export function ResumeUploadCard({
   };
 
   return (
-    <section className="rounded-2xl border border-[#DADCE0] bg-white p-6 shadow-xs">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <section className="rounded-2xl border border-[#DADCE0] bg-white p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-base font-semibold text-[#202124]">Upload Resume Version</h2>
-          <p className="mt-1 text-xs text-[#5F6368]">
-            Private PDF or DOCX storage on Cloudflare R2 with deterministic skill and experience
+          <h2 className="text-base font-semibold text-[#202124]">
+            Upload Resume Version
+          </h2>
+          <p className="mt-0.5 text-xs text-[#5F6368]">
+            Private PDF or DOCX storage with deterministic skill and experience
             extraction (max 4 MB).
           </p>
         </div>
-        <span className="inline-flex items-center rounded-full bg-[#F1F3F4] px-3 py-1 text-xs font-medium text-[#5F6368]">
+        <span className="inline-flex items-center rounded-full bg-[#F1F3F4] px-2.5 py-0.5 text-[11px] font-medium text-[#5F6368]">
           {resumeCount} / {MAX_RESUMES_PER_USER} versions
         </span>
       </div>
@@ -175,7 +177,7 @@ export function ResumeUploadCard({
       {!r2Configured && (
         <div
           role="status"
-          className="mt-4 rounded-xl border border-[#FDD663] bg-[#FEF7E0] px-4 py-3 text-xs leading-relaxed text-[#B06000]"
+          className="rounded-xl border border-[#FDD663] bg-[#FEF7E0] px-4 py-2.5 text-xs leading-relaxed text-[#B06000]"
         >
           Cloudflare R2 environment variables (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID,
           R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME) are not configured in this environment.
@@ -185,13 +187,13 @@ export function ResumeUploadCard({
       {errorMessage && (
         <div
           role="alert"
-          className="mt-4 rounded-xl border border-[#F6AEA9] bg-[#FCE8E6] px-4 py-3 text-sm text-[#C5221F]"
+          className="rounded-xl border border-[#F6AEA9] bg-[#FCE8E6] px-4 py-2.5 text-xs font-medium text-[#C5221F]"
         >
           {errorMessage}
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+      <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -199,7 +201,7 @@ export function ResumeUploadCard({
           }}
           onDragLeave={() => setDragActive(false)}
           onDrop={handleDrop}
-          className={`rounded-2xl border-2 border-dashed p-6 text-center transition-colors ${
+          className={`flex flex-col items-center justify-center rounded-xl border border-dashed px-5 py-5 text-center transition-colors lg:col-span-7 ${
             dragActive
               ? "border-[#1A73E8] bg-[#E8F0FE]/60"
               : "border-[#DADCE0] bg-[#F8F9FA] hover:border-[#1A73E8]/60"
@@ -215,39 +217,51 @@ export function ResumeUploadCard({
             className="sr-only"
           />
 
-          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-[#E8F0FE] text-[#1A73E8]">
-            <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
-              />
-            </svg>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#E8F0FE] text-[#1A73E8]">
+              <svg
+                className="h-4 w-4"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                aria-hidden="true"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
+                />
+              </svg>
+            </div>
+
+            <div className="text-left">
+              <p className="text-xs font-medium text-[#202124]">
+                Drag &amp; drop a PDF or DOCX resume here
+              </p>
+              <p className="text-[11px] text-[#5F6368]">
+                Accepted: PDF, DOCX · Max size: 4 MB
+              </p>
+            </div>
+
+            <label
+              htmlFor="resume-file-input"
+              className={`inline-flex h-8 items-center justify-center rounded-lg border border-[#DADCE0] bg-white px-3 text-xs font-medium text-[#1A73E8] transition-colors ${
+                atLimit || uploading || !r2Configured
+                  ? "cursor-not-allowed opacity-60"
+                  : "cursor-pointer hover:bg-[#E8F0FE]"
+              }`}
+            >
+              Choose File
+            </label>
           </div>
 
-          <p className="mt-3 text-sm font-medium text-[#202124]">
-            Drag and drop your PDF or DOCX resume here
-          </p>
-          <p className="mt-1 text-xs text-[#5F6368]">
-            Accepted formats: PDF, DOCX · Max size: 4 MB
-          </p>
-
-          <label
-            htmlFor="resume-file-input"
-            className={`mt-4 inline-flex items-center justify-center rounded-full border border-[#DADCE0] bg-white px-4 py-2 text-xs font-medium text-[#1A73E8] transition-colors ${
-              atLimit || uploading || !r2Configured
-                ? "cursor-not-allowed opacity-60"
-                : "cursor-pointer hover:bg-[#E8F0FE]"
-            }`}
-          >
-            Choose File
-          </label>
-
           {selectedFile && (
-            <div className="mt-4 inline-flex max-w-full items-center gap-2 rounded-full border border-[#DADCE0] bg-white px-3.5 py-1.5 text-xs text-[#202124]">
+            <div className="mt-3 inline-flex max-w-full items-center gap-2 rounded-lg border border-[#AECBFA] bg-white px-3 py-1 text-xs text-[#202124]">
               <span className="truncate font-medium">{selectedFile.name}</span>
-              <span className="shrink-0 text-[#5F6368]">({formatBytes(selectedFile.size)})</span>
+              <span className="shrink-0 text-[#5F6368]">
+                ({formatBytes(selectedFile.size)})
+              </span>
               <button
                 type="button"
                 onClick={() => {
@@ -255,7 +269,7 @@ export function ResumeUploadCard({
                   if (inputRef.current) inputRef.current.value = "";
                 }}
                 aria-label="Clear selected file"
-                className="cursor-pointer rounded-full px-1 text-[#5F6368] hover:bg-[#F1F3F4] hover:text-[#202124]"
+                className="cursor-pointer rounded px-1 text-[#5F6368] hover:bg-[#F1F3F4] hover:text-[#202124]"
               >
                 ×
               </button>
@@ -263,13 +277,14 @@ export function ResumeUploadCard({
           )}
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:items-end">
+        <div className="flex flex-col justify-between gap-3 rounded-xl border border-[#E8EAED] bg-[#F8F9FA] p-4 lg:col-span-5">
           <div>
             <label
               htmlFor="resume-label-input"
-              className="block text-sm font-medium text-[#202124]"
+              className="block text-xs font-medium text-[#202124]"
             >
-              Version Label <span className="font-normal text-[#5F6368]">(optional)</span>
+              Version Label{" "}
+              <span className="font-normal text-[#5F6368]">(optional)</span>
             </label>
             <input
               id="resume-label-input"
@@ -278,19 +293,19 @@ export function ResumeUploadCard({
               disabled={atLimit || uploading || !r2Configured}
               value={label}
               onChange={(e) => setLabel(e.target.value)}
-              placeholder="e.g. Backend Node.js v2"
-              className="mt-1.5 w-full rounded-xl border border-[#DADCE0] bg-white px-3.5 py-2.5 text-sm text-[#202124] placeholder:text-[#80868B] focus:border-[#1A73E8] focus:outline-none focus:ring-2 focus:ring-[#E8F0FE]"
+              placeholder="e.g. Full-Stack Developer — Node & React"
+              className="mt-1.5 w-full rounded-lg border border-[#DADCE0] bg-white px-3 py-1.5 text-xs text-[#202124] placeholder:text-[#80868B] focus:border-[#1A73E8] focus:outline-none"
             />
           </div>
 
-          <div className="flex items-center justify-between gap-4 sm:pb-1">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-[#202124]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-[#3C4043]">
               <input
                 type="checkbox"
                 checked={setAsDefault || resumeCount === 0}
                 disabled={resumeCount === 0 || uploading || atLimit || !r2Configured}
                 onChange={(e) => setSetAsDefault(e.target.checked)}
-                className="h-4 w-4 rounded border-[#DADCE0] text-[#1A73E8] focus:ring-[#1A73E8]"
+                className="h-3.5 w-3.5 rounded border-[#DADCE0] accent-[#1A73E8]"
               />
               Set as default resume
             </label>
@@ -298,12 +313,12 @@ export function ResumeUploadCard({
             <button
               type="submit"
               disabled={!selectedFile || uploading || atLimit || !r2Configured}
-              className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-[#1A73E8] px-5 py-2.5 text-sm font-medium text-white shadow-xs transition-colors hover:bg-[#1557B0] disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-[#1A73E8] px-3.5 text-xs font-medium text-white transition-colors hover:bg-[#1557B0] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {uploading ? (
                 <>
-                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                  Uploading & Parsing...
+                  <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                  Uploading...
                 </>
               ) : (
                 "Upload Resume"
