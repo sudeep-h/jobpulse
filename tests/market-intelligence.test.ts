@@ -196,6 +196,7 @@ describe("Market Intelligence Snapshot Builder & Cached Service", () => {
     const razorpay = snapshot.companyVelocity.find((c) => c.slug === "razorpay");
     expect(razorpay).toMatchObject({
       openJobsCount: 2,
+      indiaJobsCount: 2,
       opened14d: 4,
       closed14d: 1,
       netVelocity14d: 3,
@@ -207,6 +208,7 @@ describe("Market Intelligence Snapshot Builder & Cached Service", () => {
     const ghostCorp = snapshot.companyVelocity.find((c) => c.slug === "ghostcorp");
     expect(ghostCorp).toMatchObject({
       openJobsCount: 1,
+      indiaJobsCount: 1,
       ghostRiskJobsCount: 1,
       healthStatus: "high_repost",
     });

@@ -218,6 +218,7 @@ export async function buildAndPersistMarketSnapshot(
       name: string;
       slug: string;
       openJobsCount: number;
+      indiaJobsCount: number;
       recentOpenedFallback14d: number;
       ghostRiskJobsCount: number;
     }
@@ -297,10 +298,14 @@ export async function buildAndPersistMarketSnapshot(
       name: job.company.name,
       slug: job.company.slug,
       openJobsCount: 0,
+      indiaJobsCount: 0,
       recentOpenedFallback14d: 0,
       ghostRiskJobsCount: 0,
     };
     compEntry.openJobsCount += 1;
+    if (job.country.trim().toLowerCase() === "india") {
+      compEntry.indiaJobsCount += 1;
+    }
     if (job.firstSeenAt.getTime() >= fourteenDaysAgo.getTime()) {
       compEntry.recentOpenedFallback14d += 1;
     }
@@ -494,6 +499,7 @@ export async function buildAndPersistMarketSnapshot(
         slug: comp.slug,
         name: comp.name,
         openJobsCount: comp.openJobsCount,
+        indiaJobsCount: comp.indiaJobsCount,
         opened14d,
         closed14d,
         netVelocity14d,

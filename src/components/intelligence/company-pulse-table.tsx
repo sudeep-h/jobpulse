@@ -42,8 +42,8 @@ export function CompanyPulseTable({ companies }: CompanyPulseTableProps) {
             Company Hiring Pulse Leaderboard
           </h2>
           <p className="mt-0.5 text-xs text-[#5F6368]">
-            14-day net hiring velocity, median fill times, and repost health across top active
-            companies.
+            Open roles, active India openings, 14-day net hiring velocity, and repost health
+            across top companies.
           </p>
         </div>
         <Link href="/companies" className="text-xs font-medium text-[#1A73E8] hover:underline">
@@ -60,8 +60,8 @@ export function CompanyPulseTable({ companies }: CompanyPulseTableProps) {
               <tr className="border-b border-[#DADCE0] text-[11px] font-semibold uppercase tracking-wider text-[#5F6368]">
                 <th className="py-3 pr-4">Company</th>
                 <th className="py-3 px-3 text-right">Open Roles</th>
+                <th className="py-3 px-3 text-right">India Roles</th>
                 <th className="py-3 px-3 text-right">14d Net Velocity</th>
-                <th className="py-3 px-3 text-right">Median Fill Time</th>
                 <th className="py-3 px-3 text-right">Ghost-Risk Roles</th>
                 <th className="py-3 pl-3 text-right">Health</th>
               </tr>
@@ -69,6 +69,11 @@ export function CompanyPulseTable({ companies }: CompanyPulseTableProps) {
             <tbody className="divide-y divide-[#F1F3F4]">
               {companies.map((company) => {
                 const health = HEALTH_BADGES[company.healthStatus];
+                const indiaCount = company.indiaJobsCount ?? 0;
+                const indiaSharePct =
+                  company.openJobsCount > 0
+                    ? Math.round((indiaCount / company.openJobsCount) * 100)
+                    : 0;
                 const netLabel =
                   company.netVelocity14d > 0
                     ? `+${company.netVelocity14d}`
@@ -94,17 +99,27 @@ export function CompanyPulseTable({ companies }: CompanyPulseTableProps) {
                       {company.openJobsCount}
                     </td>
                     <td className="py-3 px-3 text-right">
+                      {indiaCount > 0 ? (
+                        <Link
+                          href={`/jobs?company=${encodeURIComponent(company.slug)}&country=India`}
+                          className="font-medium text-[#1A73E8] hover:underline"
+                        >
+                          {indiaCount}{" "}
+                          <span className="text-[11px] font-normal text-[#5F6368]">
+                            ({indiaSharePct}%)
+                          </span>
+                        </Link>
+                      ) : (
+                        <span className="text-[#80868B]">0</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-3 text-right">
                       <span
                         title={`+${company.opened14d} opened / -${company.closed14d} closed in 14d`}
                         className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${netClass}`}
                       >
                         {netLabel}
                       </span>
-                    </td>
-                    <td className="py-3 px-3 text-right text-[#5F6368]">
-                      {company.medianDaysToClose !== null
-                        ? `${company.medianDaysToClose} days`
-                        : "Collecting..."}
                     </td>
                     <td className="py-3 px-3 text-right text-[#5F6368]">
                       {company.ghostRiskJobsCount}

@@ -84,6 +84,7 @@ export interface CompanyVelocityDto {
   slug: string;
   name: string;
   openJobsCount: number;
+  indiaJobsCount: number;
   opened14d: number;
   closed14d: number;
   netVelocity14d: number;
