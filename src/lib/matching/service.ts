@@ -471,6 +471,7 @@ export async function computeBatchJobMatches(params: {
       tier: result.tier,
       matchedCount,
       totalRequired,
+      matchedSkills: result.matchedSkills,
     });
   }
 
@@ -478,6 +479,48 @@ export async function computeBatchJobMatches(params: {
     resumeId: resumeRecord.id,
     matches,
   };
+}
+
+/**
+ * Server-side helper for SSR job-list pages (`/jobs`, `/companies/[slug]`):
+ * computes match badges AND returns the user's default resume label without duplicating queries.
+ */
+export async function computeJobListMatchContext(
+  sessionUserId: string | undefined | null,
+  jobIds: string[],
+): Promise<{
+  resumeLabel: string | null;
+  badges: Record<string, BatchJobMatchSummary>;
+}> {
+  if (!sessionUserId) {
+    return { resumeLabel: null, badges: {} };
+  }
+
+  try {
+    const resumeRecord = await resolveUserResume(sessionUserId);
+    if (!resumeRecord) {
+      return { resumeLabel: null, badges: {} };
+    }
+    if (jobIds.length === 0) {
+      return { resumeLabel: resumeRecord.label, badges: {} };
+    }
+
+    const { matches } = await computeBatchJobMatches({
+      sessionUserId,
+      jobIds: jobIds.slice(0, MAX_BATCH_MATCH_JOBS),
+      resumeVersionId: resumeRecord.id,
+    });
+    const badges: Record<string, BatchJobMatchSummary> = {};
+    for (const item of matches) {
+      badges[item.jobId] = item;
+    }
+    return {
+      resumeLabel: resumeRecord.label,
+      badges,
+    };
+  } catch {
+    return { resumeLabel: null, badges: {} };
+  }
 }
 
 /**

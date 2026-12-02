@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  formatCompactDisclosedSalary,
   formatDisclosedSalary,
   formatRelativeFreshness,
+  formatRelativePosted,
   resolveApplyAction,
 } from "@/lib/format";
 import {
@@ -147,5 +149,26 @@ describe("jobs-query validation, filters, sorting, and helpers", () => {
         salaryInterval: "YEAR",
       }),
     ).toBe("INR 20,00,000 – 35,00,000 / year");
+
+    expect(
+      formatCompactDisclosedSalary({
+        salaryMin: 1200000,
+        salaryMax: 1800000,
+        salaryCurrency: "INR",
+        salaryInterval: "YEARLY",
+      }),
+    ).toBe("₹12–18 LPA");
+
+    expect(
+      formatCompactDisclosedSalary({
+        salaryMin: null,
+        salaryMax: null,
+        salaryCurrency: null,
+        salaryInterval: null,
+      }),
+    ).toBeNull();
+
+    expect(formatRelativePosted("2026-11-28T12:00:00.000Z", now)).toBe("2d ago");
+    expect(jobsFilterSchema.parse({ sort: "match" }).sort).toBe("match");
   });
 });
