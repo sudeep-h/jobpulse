@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { MatchBadge, TIER_LABELS } from "@/components/matching/match-badge";
 import type { AiFitVerdict, JobMatchResponse } from "@/lib/matching/types";
@@ -18,6 +19,7 @@ export type JobMatchInitialState =
       status: "ready";
       resumes: ResumeVersionOption[];
       initialMatch: JobMatchResponse;
+      existingRoadmapsByResume?: Record<string, string>;
     };
 
 interface JobMatchPanelProps {
@@ -104,6 +106,7 @@ export function JobMatchPanel({ jobId, state }: JobMatchPanelProps) {
       jobId={jobId}
       resumes={state.resumes}
       initialMatch={state.initialMatch}
+      existingRoadmapsByResume={state.existingRoadmapsByResume ?? {}}
     />
   );
 }
@@ -112,15 +115,22 @@ function ReadyJobMatchPanel({
   jobId,
   resumes,
   initialMatch,
+  existingRoadmapsByResume,
 }: {
   jobId: string;
   resumes: ResumeVersionOption[];
   initialMatch: JobMatchResponse;
+  existingRoadmapsByResume: Record<string, string>;
 }) {
+  const router = useRouter();
   const [selectedResumeId, setSelectedResumeId] = useState(initialMatch.resume.id);
   const [matchData, setMatchData] = useState<JobMatchResponse>(initialMatch);
+  const [roadmapsByResume, setRoadmapsByResume] = useState<Record<string, string>>(
+    existingRoadmapsByResume,
+  );
   const [switchingResume, setSwitchingResume] = useState(false);
   const [runningAi, setRunningAi] = useState(false);
+  const [generatingRoadmap, setGeneratingRoadmap] = useState(false);
   const [panelError, setPanelError] = useState<string | null>(null);
 
   const handleResumeChange = async (nextResumeId: string) => {
@@ -185,7 +195,45 @@ function ReadyJobMatchPanel({
     }
   };
 
+  const handleGenerateRoadmap = async () => {
+    setPanelError(null);
+    setGeneratingRoadmap(true);
+
+    try {
+      const res = await fetch("/api/roadmaps", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "job",
+          jobId,
+          resumeVersionId: selectedResumeId,
+        }),
+      });
+
+      const payload = (await res.json()) as {
+        roadmap?: { id: string };
+        error?: { message?: string };
+      };
+
+      if (!res.ok || !payload.roadmap?.id) {
+        setPanelError(
+          payload.error?.message || "Unable to generate a learning roadmap right now.",
+        );
+        return;
+      }
+
+      const roadmapId = payload.roadmap.id;
+      setRoadmapsByResume((prev) => ({ ...prev, [selectedResumeId]: roadmapId }));
+      router.push(`/roadmaps/${roadmapId}`);
+    } catch {
+      setPanelError("Network error while generating your learning roadmap.");
+    } finally {
+      setGeneratingRoadmap(false);
+    }
+  };
+
   const { match, aiAnalysis, aiGeneratedAt, aiQuota, aiConfigured } = matchData;
+  const existingRoadmapId = roadmapsByResume[selectedResumeId];
 
   const categories = [
     {
@@ -266,6 +314,23 @@ function ReadyJobMatchPanel({
           >
             Manage
           </Link>
+          {existingRoadmapId ? (
+            <Link
+              href={`/roadmaps/${existingRoadmapId}`}
+              className="inline-flex items-center justify-center rounded-full bg-[#1A73E8] px-4 py-1.5 text-xs font-medium text-white shadow-xs transition-colors hover:bg-[#1557B0]"
+            >
+              View Roadmap →
+            </Link>
+          ) : (
+            <button
+              type="button"
+              disabled={generatingRoadmap || switchingResume}
+              onClick={handleGenerateRoadmap}
+              className="inline-flex cursor-pointer items-center justify-center rounded-full bg-[#1A73E8] px-4 py-1.5 text-xs font-medium text-white shadow-xs transition-colors hover:bg-[#1557B0] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {generatingRoadmap ? "Generating Roadmap..." : "Generate Learning Roadmap"}
+            </button>
+          )}
         </div>
       </div>
 
