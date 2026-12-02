@@ -28,7 +28,11 @@ function DesktopNavLinks({ isAuthenticated }: { isAuthenticated: boolean }) {
   };
 
   const items = isAuthenticated
-    ? [...NAV_ITEMS, { href: "/resumes", label: "Resumes" }]
+    ? [
+        ...NAV_ITEMS,
+        { href: "/resumes", label: "Resumes" },
+        { href: "/roadmaps", label: "Roadmaps" },
+      ]
     : NAV_ITEMS;
 
   return (
@@ -86,6 +90,7 @@ function MobileNavLinks({
     ? [
         ...NAV_ITEMS,
         { href: "/resumes", label: "Resumes" },
+        { href: "/roadmaps", label: "Roadmaps" },
         { href: "/profile", label: "Profile" },
       ]
     : NAV_ITEMS;
@@ -219,6 +224,15 @@ export function Navbar({ user = null }: { user?: NavbarUser | null }) {
                       className="rounded-xl px-3 py-2 text-sm font-medium text-[#202124] transition-colors hover:bg-[#E8F0FE] hover:text-[#1967D2]"
                     >
                       Resumes
+                    </Link>
+
+                    <Link
+                      href="/roadmaps"
+                      role="menuitem"
+                      onClick={() => setAccountMenuOpen(false)}
+                      className="rounded-xl px-3 py-2 text-sm font-medium text-[#202124] transition-colors hover:bg-[#E8F0FE] hover:text-[#1967D2]"
+                    >
+                      Roadmaps
                     </Link>
 
                     <Link

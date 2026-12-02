@@ -28,6 +28,7 @@ import {
   getOrComputeJobMatch,
 } from "@/lib/matching/service";
 import { listUserResumes } from "@/lib/resumes";
+import { findExistingJobRoadmapsByResume } from "@/lib/roadmaps/service";
 
 type JobPageProps = {
   params: Promise<{ id: string }>;
@@ -114,7 +115,7 @@ async function JobDetailContent({ paramsPromise }: { paramsPromise: Promise<{ id
       if (resumes.length === 0) {
         matchState = { status: "no_resume" };
       } else {
-        const [initialMatch, badges] = await Promise.all([
+        const [initialMatch, badges, existingRoadmapsByResume] = await Promise.all([
           getOrComputeJobMatch({
             sessionUserId: session.user.id,
             jobId: job.id,
@@ -123,11 +124,16 @@ async function JobDetailContent({ paramsPromise }: { paramsPromise: Promise<{ id
             session.user.id,
             job.relatedJobs.map((related) => related.id),
           ),
+          findExistingJobRoadmapsByResume({
+            userId: session.user.id,
+            jobId: job.id,
+          }),
         ]);
         matchState = {
           status: "ready",
           resumes: resumes.map((r) => ({ id: r.id, label: r.label, isDefault: r.isDefault })),
           initialMatch,
+          existingRoadmapsByResume,
         };
         relatedMatchBadges = badges;
       }

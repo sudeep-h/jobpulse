@@ -5,7 +5,7 @@ import { sanitizeCallbackUrl } from "@/lib/redirect";
 
 const { auth } = NextAuth(authConfig);
 
-const PROTECTED_PREFIXES = ["/profile", "/resumes", "/applications", "/workspace"];
+const PROTECTED_PREFIXES = ["/profile", "/resumes", "/roadmaps", "/applications", "/workspace"];
 
 function isProtectedRoute(pathname: string): boolean {
   return PROTECTED_PREFIXES.some(
@@ -30,6 +30,7 @@ export const config = {
   matcher: [
     "/profile/:path*",
     "/resumes/:path*",
+    "/roadmaps/:path*",
     "/applications/:path*",
     "/workspace/:path*",
   ],

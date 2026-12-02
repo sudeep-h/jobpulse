@@ -91,6 +91,12 @@ enum RoadmapItemStatus {
   SKIPPED
 }
 
+enum RoadmapItemPriority {
+  P0_REQUIRED
+  P1_TRANSFERABLE
+  P2_PREFERRED
+}
+
 enum SkillProficiency {
   BEGINNER
   INTERMEDIATE
@@ -241,6 +247,7 @@ model ResumeVersion {
   skills           ResumeSkill[]
   applications     Application[]
   resumeJobMatches ResumeJobMatch[]
+  learningRoadmaps LearningRoadmap[]
 
   @@unique([resumeId, versionNumber])
   @@index([resumeId])
@@ -360,12 +367,13 @@ model Job {
   createdAt          DateTime       @default(now()) @map("created_at")
   updatedAt          DateTime       @updatedAt @map("updated_at")
 
-  company          Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  jobSource        JobSource        @relation(fields: [jobSourceId], references: [id], onDelete: Cascade)
+  company          Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  jobSource        JobSource         @relation(fields: [jobSourceId], references: [id], onDelete: Cascade)
   skills           JobSkill[]
   savedBy          SavedJob[]
   applications     Application[]
   resumeJobMatches ResumeJobMatch[]
+  learningRoadmaps LearningRoadmap[]
 
   @@unique([jobSourceId, externalId])
   @@index([companyId, fingerprint])
@@ -517,42 +525,62 @@ model LearningRoadmap {
   id                   String        @id @default(cuid())
   userId               String        @map("user_id")
   resumeId             String?       @map("resume_id")
+  jobId                String?       @map("job_id")
+  resumeVersionId      String?       @map("resume_version_id")
+  targetSkill          String?       @map("target_skill")
   title                String
-  targetRole           String        @map("target_role")
+  targetRole           String        @default("") @map("target_role")
+  summary              String        @default("") @db.Text
+  totalEstimatedHours  Int           @default(0) @map("total_estimated_hours")
+  completionPercent    Int           @default(0) @map("completion_percent")
+  aiEnrichedAt         DateTime?     @map("ai_enriched_at")
   status               RoadmapStatus @default(ACTIVE)
   targetCompletionDate DateTime?     @map("target_completion_date")
   createdAt            DateTime      @default(now()) @map("created_at")
   updatedAt            DateTime      @updatedAt @map("updated_at")
 
-  user   User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
-  resume Resume?               @relation(fields: [resumeId], references: [id], onDelete: SetNull)
-  items  LearningRoadmapItem[]
+  user          User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resume        Resume?               @relation(fields: [resumeId], references: [id], onDelete: SetNull)
+  job           Job?                  @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  resumeVersion ResumeVersion?        @relation(fields: [resumeVersionId], references: [id], onDelete: SetNull)
+  items         LearningRoadmapItem[]
 
   @@index([userId])
   @@index([status])
   @@index([userId, status])
+  @@index([userId, updatedAt])
+  @@index([userId, jobId, resumeVersionId])
+  @@index([userId, targetSkill, resumeVersionId])
+  @@index([jobId])
   @@map("learning_roadmaps")
 }
 
 model LearningRoadmapItem {
-  id              String            @id @default(cuid())
-  roadmapId       String            @map("roadmap_id")
-  userId          String            @map("user_id")
-  skillName       String            @map("skill_name")
-  normalizedSkill String            @map("normalized_skill")
-  priorityOrder   Int               @map("priority_order")
-  estimatedHours  Int?              @map("estimated_hours")
-  resourceTitle   String?           @map("resource_title")
-  resourceUrl     String?           @map("resource_url")
-  rationale       String?           @db.Text
-  status          RoadmapItemStatus @default(NOT_STARTED)
-  completedAt     DateTime?         @map("completed_at")
-  createdAt       DateTime          @default(now()) @map("created_at")
-  updatedAt       DateTime          @updatedAt @map("updated_at")
+  id               String              @id @default(cuid())
+  roadmapId        String              @map("roadmap_id")
+  userId           String              @map("user_id")
+  skillName        String              @map("skill_name")
+  normalizedSkill  String              @map("normalized_skill")
+  priority         RoadmapItemPriority @default(P0_REQUIRED)
+  priorityOrder    Int                 @default(0) @map("priority_order")
+  sortOrder        Int                 @default(0) @map("sort_order")
+  title            String              @default("")
+  description      String              @default("") @db.Text
+  bridgeFromSkill  String?             @map("bridge_from_skill")
+  suggestedProject String              @default("") @db.Text @map("suggested_project")
+  resourcesJson    Json                @default("[]") @map("resources_json")
+  estimatedHours   Int                 @default(8) @map("estimated_hours")
+  resourceTitle    String?             @map("resource_title")
+  resourceUrl      String?             @map("resource_url")
+  rationale        String?             @db.Text
+  status           RoadmapItemStatus   @default(NOT_STARTED)
+  completedAt      DateTime?           @map("completed_at")
+  createdAt        DateTime            @default(now()) @map("created_at")
+  updatedAt        DateTime            @updatedAt @map("updated_at")
 
   roadmap LearningRoadmap @relation(fields: [roadmapId], references: [id], onDelete: Cascade)
 
-  @@unique([roadmapId, normalizedSkill])
+  @@index([roadmapId, sortOrder])
   @@index([roadmapId, priorityOrder])
   @@index([normalizedSkill])
   @@index([status])
