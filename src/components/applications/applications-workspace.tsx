@@ -44,6 +44,8 @@ export function ApplicationsWorkspace({ initialWorkspace }: ApplicationsWorkspac
   const [searchQuery, setSearchQuery] = useState("");
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const [activeDetailId, setActiveDetailId] = useState<string | null>(null);
@@ -106,6 +108,33 @@ export function ApplicationsWorkspace({ initialWorkspace }: ApplicationsWorkspac
       setErrorMessage("Network error while updating application stage.");
     } finally {
       setUpdatingId(null);
+    }
+  };
+
+  const handleDeleteApplication = async (applicationId: string) => {
+    setErrorMessage(null);
+    setDeletingId(applicationId);
+
+    try {
+      const res = await fetch(
+        `/api/applications/${encodeURIComponent(applicationId)}`,
+        { method: "DELETE" },
+      );
+      if (!res.ok) {
+        const payload = (await res.json()) as { error?: { message?: string } };
+        setErrorMessage(
+          payload.error?.message || "Unable to remove application from tracker.",
+        );
+        return;
+      }
+
+      setApplications((prev) => prev.filter((a) => a.id !== applicationId));
+      setConfirmDeleteId(null);
+      await refreshWorkspace();
+    } catch {
+      setErrorMessage("Network error while removing application from tracker.");
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -250,6 +279,34 @@ export function ApplicationsWorkspace({ initialWorkspace }: ApplicationsWorkspac
               >
                 Apply ↗
               </a>
+            )}
+            {confirmDeleteId === app.id ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={deletingId === app.id}
+                  onClick={() => handleDeleteApplication(app.id)}
+                  className="cursor-pointer rounded-full bg-[#C5221F] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#A51D1A] disabled:opacity-60"
+                >
+                  {deletingId === app.id ? "Removing..." : "Confirm Remove"}
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingId === app.id}
+                  onClick={() => setConfirmDeleteId(null)}
+                  className="cursor-pointer rounded-full border border-[#DADCE0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#5F6368] hover:bg-[#F1F3F4]"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteId(app.id)}
+                className="cursor-pointer rounded-full px-2.5 py-1.5 text-xs font-medium text-[#5F6368] transition-colors hover:bg-[#FCE8E6] hover:text-[#C5221F]"
+              >
+                Remove
+              </button>
             )}
           </div>
         </div>

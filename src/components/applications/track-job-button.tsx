@@ -22,6 +22,7 @@ export function TrackJobButton({
 }: TrackJobButtonProps) {
   const [status, setStatus] = useState<JobApplicationStatusDto>(initialStatus);
   const [busy, setBusy] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   if (!isSignedIn) {
@@ -107,6 +108,37 @@ export function TrackJobButton({
     }
   };
 
+  const handleUntrack = async () => {
+    if (!status.applicationId) return;
+    setErrorMessage(null);
+    setBusy(true);
+
+    try {
+      const res = await fetch(
+        `/api/applications/${encodeURIComponent(status.applicationId)}`,
+        { method: "DELETE" },
+      );
+      if (!res.ok) {
+        const payload = (await res.json()) as { error?: { message?: string } };
+        setErrorMessage(
+          payload.error?.message || "Unable to remove job from tracker.",
+        );
+        return;
+      }
+
+      setStatus({
+        tracked: false,
+        applicationId: null,
+        stage: null,
+      });
+      setConfirmRemove(false);
+    } catch {
+      setErrorMessage("Network error while removing job from tracker.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!status.tracked || !status.stage) {
     return (
       <div className="flex flex-col items-start gap-1">
@@ -127,7 +159,7 @@ export function TrackJobButton({
 
   return (
     <div className="flex flex-col items-start gap-1">
-      <div className="inline-flex items-center gap-2 rounded-full border border-[#DADCE0] bg-white py-1 pl-3 pr-2">
+      <div className="inline-flex flex-wrap items-center gap-2 rounded-full border border-[#DADCE0] bg-white py-1 pl-3 pr-2">
         <span className={`h-2 w-2 rounded-full ${stageMeta.dotClassName}`} />
         <select
           aria-label="Application pipeline stage"
@@ -148,6 +180,36 @@ export function TrackJobButton({
         >
           Tracker →
         </Link>
+        {confirmRemove ? (
+          <div className="inline-flex items-center gap-1">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleUntrack}
+              className="cursor-pointer rounded-full bg-[#C5221F] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#A51D1A] disabled:opacity-60"
+            >
+              {busy ? "Removing..." : "Confirm"}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setConfirmRemove(false)}
+              className="cursor-pointer rounded-full px-2 py-1 text-[11px] font-medium text-[#5F6368] hover:bg-[#F1F3F4]"
+            >
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setConfirmRemove(true)}
+            title="Remove from application tracker"
+            className="cursor-pointer rounded-full px-2 py-1 text-[11px] font-medium text-[#5F6368] transition-colors hover:bg-[#FCE8E6] hover:text-[#C5221F]"
+          >
+            Remove
+          </button>
+        )}
       </div>
       {errorMessage && <span className="text-[11px] text-[#C5221F]">{errorMessage}</span>}
     </div>
