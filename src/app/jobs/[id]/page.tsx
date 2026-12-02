@@ -3,12 +3,16 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
+import { TrackJobButton } from "@/components/applications/track-job-button";
 import { JobCard } from "@/components/jobs/job-card";
+import { ApplyKitPanel } from "@/components/matching/apply-kit-panel";
 import {
   JobMatchPanel,
   type JobMatchInitialState,
 } from "@/components/matching/job-match-panel";
 import { DetailPageSkeleton } from "@/components/ui/m3-skeletons";
+import { getApplicationStatusForJob } from "@/lib/applications/service";
+import type { JobApplicationStatusDto } from "@/lib/applications/types";
 import { getOptionalSession } from "@/lib/auth-guard";
 import { NotFoundError } from "@/lib/errors";
 import {
@@ -23,10 +27,12 @@ import {
   resolveApplyAction,
 } from "@/lib/format";
 import { getJobDetailById } from "@/lib/jobs-query";
+import { getCachedApplyKit } from "@/lib/matching/apply-kit";
 import {
   computeMatchBadgesForUser,
   getOrComputeJobMatch,
 } from "@/lib/matching/service";
+import type { ApplyKitResponseDto } from "@/lib/matching/types";
 import { listUserResumes } from "@/lib/resumes";
 import { findExistingJobRoadmapsByResume } from "@/lib/roadmaps/service";
 
@@ -108,14 +114,29 @@ async function JobDetailContent({ paramsPromise }: { paramsPromise: Promise<{ id
 
   let matchState: JobMatchInitialState = { status: "signed_out" };
   let relatedMatchBadges: Awaited<ReturnType<typeof computeMatchBadgesForUser>> = {};
+  let initialApplicationStatus: JobApplicationStatusDto = {
+    tracked: false,
+    applicationId: null,
+    stage: null,
+  };
+  let initialApplyKit: ApplyKitResponseDto | null = null;
+  let isSignedIn = false;
+  let hasResume = false;
 
   if (session?.user?.id) {
     try {
-      const resumes = await listUserResumes(session.user.id);
+      const [resumes, appStatus] = await Promise.all([
+        listUserResumes(session.user.id),
+        getApplicationStatusForJob(session.user.id, job.id),
+      ]);
+      isSignedIn = true;
+      initialApplicationStatus = appStatus;
+
       if (resumes.length === 0) {
         matchState = { status: "no_resume" };
       } else {
-        const [initialMatch, badges, existingRoadmapsByResume] = await Promise.all([
+        hasResume = true;
+        const [initialMatch, badges, existingRoadmapsByResume, cachedKit] = await Promise.all([
           getOrComputeJobMatch({
             sessionUserId: session.user.id,
             jobId: job.id,
@@ -128,6 +149,9 @@ async function JobDetailContent({ paramsPromise }: { paramsPromise: Promise<{ id
             userId: session.user.id,
             jobId: job.id,
           }),
+          getCachedApplyKit(session.user.id, {
+            jobId: job.id,
+          }),
         ]);
         matchState = {
           status: "ready",
@@ -136,10 +160,12 @@ async function JobDetailContent({ paramsPromise }: { paramsPromise: Promise<{ id
           existingRoadmapsByResume,
         };
         relatedMatchBadges = badges;
+        initialApplyKit = cachedKit;
       }
     } catch (error) {
       if (error instanceof NotFoundError) {
         matchState = { status: "signed_out" };
+        isSignedIn = false;
       } else {
         throw error;
       }
@@ -221,7 +247,12 @@ async function JobDetailContent({ paramsPromise }: { paramsPromise: Promise<{ id
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <TrackJobButton
+              jobId={job.id}
+              initialStatus={initialApplicationStatus}
+              isSignedIn={isSignedIn}
+            />
             {applyAction && (
               <a
                 href={applyAction.url}
@@ -243,6 +274,15 @@ async function JobDetailContent({ paramsPromise }: { paramsPromise: Promise<{ id
       </section>
 
       <JobMatchPanel jobId={job.id} state={matchState} />
+
+      <ApplyKitPanel
+        jobId={job.id}
+        jobTitle={job.title}
+        companyName={job.company.name}
+        initialData={initialApplyKit}
+        hasResume={hasResume}
+        isSignedIn={isSignedIn}
+      />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* Main Description */}

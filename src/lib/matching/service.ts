@@ -81,7 +81,7 @@ type ResumeVersionRecord = {
   extractedText: string | null;
 };
 
-function toMatchResumeInput(record: ResumeVersionRecord): MatchResumeInput {
+export function toMatchResumeInput(record: ResumeVersionRecord): MatchResumeInput {
   return {
     id: record.id,
     label: record.label,
@@ -92,7 +92,7 @@ function toMatchResumeInput(record: ResumeVersionRecord): MatchResumeInput {
   };
 }
 
-async function resolveUserResume(
+export async function resolveUserResume(
   sessionUserId: string,
   resumeVersionId?: string,
 ): Promise<ResumeVersionRecord | null> {
@@ -159,16 +159,32 @@ async function fetchUserProfileInput(
   };
 }
 
-async function getDailyAiQuota(sessionUserId: string): Promise<AiQuotaStatus> {
+/**
+ * Count combined daily UTC AI generations (`aiGeneratedAt` + `applyKitGeneratedAt`)
+ * against the shared `DAILY_AI_ANALYSIS_LIMIT` (10/day).
+ */
+export async function getDailyAiQuota(sessionUserId: string): Promise<AiQuotaStatus> {
   const prisma = getPrisma();
-  const used = await prisma.resumeJobMatch.count({
-    where: {
-      userId: sessionUserId,
-      aiGeneratedAt: {
-        gte: getStartOfUtcDay(),
+  const startOfDay = getStartOfUtcDay();
+  const [analysisUsed, applyKitUsed] = await Promise.all([
+    prisma.resumeJobMatch.count({
+      where: {
+        userId: sessionUserId,
+        aiGeneratedAt: {
+          gte: startOfDay,
+        },
       },
-    },
-  });
+    }),
+    prisma.resumeJobMatch.count({
+      where: {
+        userId: sessionUserId,
+        applyKitGeneratedAt: {
+          gte: startOfDay,
+        },
+      },
+    }),
+  ]);
+  const used = analysisUsed + applyKitUsed;
   return {
     used,
     limit: DAILY_AI_ANALYSIS_LIMIT,
@@ -176,7 +192,7 @@ async function getDailyAiQuota(sessionUserId: string): Promise<AiQuotaStatus> {
   };
 }
 
-async function loadJobForMatch(jobId: string): Promise<MatchJobInput> {
+export async function loadJobForMatch(jobId: string): Promise<MatchJobInput> {
   const prisma = getPrisma();
   const job = await prisma.job.findUnique({
     where: { id: jobId },
