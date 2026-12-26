@@ -5,8 +5,9 @@ import { parsePinpointPayload } from "@/ingestion/adapters/pinpoint";
 import { parseRecruiteePayload } from "@/ingestion/adapters/recruitee";
 import { RipplingAdapter } from "@/ingestion/adapters/rippling";
 import { SmartRecruitersAdapter } from "@/ingestion/adapters/smartrecruiters";
-import { parseWorkablePayload } from "@/ingestion/adapters/workable";
+import { parseWorkablePayload, WorkableAdapter } from "@/ingestion/adapters/workable";
 import {
+  computeRetryBackoffMs,
   fetchJsonWithRetry,
   HttpRequestError,
   isNotFoundError,
@@ -14,8 +15,17 @@ import {
   parseRetryAfterMs,
 } from "@/ingestion/http";
 import { normalizeRawJob } from "@/ingestion/normalizer";
-import { ingestSingleSource, interleaveSourcesByProvider } from "@/ingestion/runner";
-import type { ExistingActiveJobSnapshot, JobSourceConfig } from "@/ingestion/types";
+import {
+  ingestSingleSource,
+  interleaveSourcesByProvider,
+  runAllIngestion,
+  WORKABLE_BOARD_DELAY_MS,
+} from "@/ingestion/runner";
+import type { ATSAdapter, ExistingActiveJobSnapshot, JobSourceConfig } from "@/ingestion/types";
+
+vi.mock("@/lib/intelligence/snapshot-builder", () => ({
+  buildAndPersistMarketSnapshot: vi.fn(async () => ({})),
+}));
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -26,7 +36,7 @@ function jsonResponse(body: unknown, status = 200, headers: Record<string, strin
 }
 
 describe("HTTP utility (fetchJsonWithRetry & mapWithConcurrency)", () => {
-  it("retries 429 honoring Retry-After seconds header and succeeds", async () => {
+  it("retries 429 honoring Retry-After seconds header with exponential floor", async () => {
     const slept: number[] = [];
     let calls = 0;
 
@@ -35,6 +45,7 @@ describe("HTTP utility (fetchJsonWithRetry & mapWithConcurrency)", () => {
       {
         throttle: false,
         maxAttempts: 3,
+        jitterImpl: () => 0,
         sleepImpl: async (ms) => {
           slept.push(ms);
         },
@@ -53,11 +64,61 @@ describe("HTTP utility (fetchJsonWithRetry & mapWithConcurrency)", () => {
     expect(slept).toEqual([2000]);
   });
 
-  it("parses Retry-After HTTP-date headers cleanly", () => {
+  it("never uses 0ms backoff on 429 when Retry-After is '0', empty, absent, or in the past", async () => {
+    const cases: Array<Record<string, string>> = [
+      { "Retry-After": "0" },
+      { "Retry-After": "" },
+      {},
+      { "Retry-After": "Wed, 21 Oct 2015 07:28:00 GMT" },
+    ];
+
+    for (const headers of cases) {
+      const slept: number[] = [];
+      let calls = 0;
+
+      await expect(
+        fetchJsonWithRetry("https://example.com/api/workable", {
+          throttle: false,
+          maxAttempts: 3,
+          jitterImpl: () => 0,
+          sleepImpl: async (ms) => {
+            slept.push(ms);
+          },
+          fetchImpl: async () => {
+            calls += 1;
+            return jsonResponse({ error: "rate limited" }, 429, headers);
+          },
+        }),
+      ).rejects.toSatisfy(
+        (err: unknown) => err instanceof HttpRequestError && err.statusCode === 429,
+      );
+
+      expect(calls).toBe(3);
+      expect(slept).toHaveLength(2);
+      expect(slept[0]).toBeGreaterThanOrEqual(1500);
+      expect(slept[1]).toBeGreaterThanOrEqual(3000);
+    }
+
+    // Verify ceiling cap at 15000ms
+    expect(
+      computeRetryBackoffMs({
+        status: 429,
+        attempt: 1,
+        retryAfterHeader: "120",
+        jitterImpl: () => 0,
+      }),
+    ).toBe(15_000);
+  });
+
+  it("parses Retry-After HTTP-date headers cleanly and rejects 0/past values", () => {
     const now = Date.parse("2026-12-26T10:00:00.000Z");
     const retryDate = "Sat, 26 Dec 2026 10:00:05 GMT";
+    const pastDate = "Sat, 26 Dec 2026 09:59:50 GMT";
     expect(parseRetryAfterMs(retryDate, now)).toBe(5000);
+    expect(parseRetryAfterMs(pastDate, now)).toBeNull();
     expect(parseRetryAfterMs("3", now)).toBe(3000);
+    expect(parseRetryAfterMs("0", now)).toBeNull();
+    expect(parseRetryAfterMs("", now)).toBeNull();
     expect(parseRetryAfterMs(null, now)).toBeNull();
   });
 
@@ -601,5 +662,267 @@ describe("Diff-first connectors (SmartRecruiters & Rippling)", () => {
         data: expect.objectContaining({ missingRunCount: 0 }),
       }),
     );
+  });
+});
+
+describe("Workable v3/v2 diff-first fetching & 429 circuit breaker", () => {
+  const wkSource: JobSourceConfig = {
+    id: "src-wk-1",
+    companyId: "comp-wk-1",
+    companyName: "WorkableDemo",
+    provider: "WORKABLE",
+    boardIdentifier: "workabledemo",
+    feedUrl: "https://apply.workable.com/api/v1/widget/accounts/workabledemo?details=true",
+  };
+
+  it("paginates v3 list and skips v2 /detail calls for unchanged active jobs", async () => {
+    const calls: Array<{ method: string; url: string; body?: string }> = [];
+    const adapter = new WorkableAdapter({
+      throttle: false,
+      sleepImpl: async () => {},
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        const body = typeof init?.body === "string" ? init.body : undefined;
+        calls.push({ method, url, body });
+
+        if (method === "POST" && url.endsWith("/api/v3/accounts/workabledemo/jobs")) {
+          const parsed = JSON.parse(body ?? "{}") as { token?: string };
+          if (!parsed.token) {
+            return jsonResponse({
+              total: 2,
+              nextPage: "page-2-token",
+              results: [
+                {
+                  shortcode: "WK-UNCHANGED",
+                  title: "Unchanged DevOps Engineer",
+                  state: "published",
+                  isInternal: false,
+                  published: "2026-12-01T00:00:00.000Z",
+                  location: { city: "Bengaluru", country: "India" },
+                },
+              ],
+            });
+          }
+          return jsonResponse({
+            total: 2,
+            nextPage: null,
+            results: [
+              {
+                shortcode: "WK-NEW",
+                title: "Senior Backend Engineer",
+                state: "published",
+                isInternal: false,
+                published: "2026-12-24T00:00:00.000Z",
+                workplace: "hybrid",
+                remote: false,
+                type: "full",
+                department: ["Engineering", "Platform"],
+                location: { city: "Chennai", region: "Tamil Nadu", country: "India" },
+              },
+            ],
+          });
+        }
+
+        if (method === "GET" && url.endsWith("/api/v2/accounts/workabledemo/jobs/WK-NEW")) {
+          return jsonResponse({
+            shortcode: "WK-NEW",
+            title: "Senior Backend Engineer",
+            published: "2026-12-24T00:00:00.000Z",
+            workplace: "hybrid",
+            remote: false,
+            type: "full",
+            department: ["Engineering", "Platform"],
+            location: { city: "Chennai", region: "Tamil Nadu", country: "India" },
+            description: "<p>Build scalable Go and PostgreSQL services.</p>",
+            requirements: "<ul><li>4+ years experience</li></ul>",
+            benefits: "<p>Health cover</p>",
+          });
+        }
+
+        return jsonResponse({}, 404);
+      },
+    });
+
+    const existingActiveJobs = new Map<string, ExistingActiveJobSnapshot>([
+      [
+        "WK-UNCHANGED",
+        {
+          externalId: "WK-UNCHANGED",
+          publishedAt: new Date("2026-12-01T00:00:00.000Z"),
+          updatedAt: new Date("2026-12-01T00:00:00.000Z"),
+          contentHash: "h-wk-1",
+          hasDescription: true,
+        },
+      ],
+    ]);
+
+    const result = await adapter.fetchJobs(wkSource, { existingActiveJobs });
+
+    expect(result.unchangedExternalIds).toEqual(["WK-UNCHANGED"]);
+    expect(result.jobs).toHaveLength(1);
+    const normalized = normalizeRawJob(result.jobs[0], "comp-wk-1");
+    expect(normalized.externalId).toBe("WK-NEW");
+    expect(normalized.city).toBe("Chennai");
+    expect(normalized.workMode).toBe("HYBRID");
+    expect(normalized.employmentType).toBe("FULL_TIME");
+    expect(normalized.department).toBe("Engineering / Platform");
+    expect(normalized.descriptionText).toContain("PostgreSQL");
+
+    const v2Calls = calls.filter((c) => c.url.includes("/api/v2/"));
+    expect(v2Calls).toHaveLength(1);
+    expect(v2Calls[0].url).toContain("WK-NEW");
+  });
+
+  it("falls back to v1 widget endpoint when Workable v3 returns 404", async () => {
+    const requestedUrls: string[] = [];
+    const adapter = new WorkableAdapter({
+      throttle: false,
+      sleepImpl: async () => {},
+      fetchImpl: async (input) => {
+        const url = String(input);
+        requestedUrls.push(url);
+        if (url.includes("/api/v3/")) {
+          return jsonResponse({ error: "not found" }, 404);
+        }
+        return jsonResponse({
+          name: "Legacy Board",
+          jobs: [
+            {
+              shortcode: "LEG-1",
+              title: "QA Engineer",
+              city: "Pune",
+              country: "India",
+              url: "https://apply.workable.com/workabledemo/j/LEG-1/",
+              description: "<p>Playwright automation</p>",
+            },
+          ],
+        });
+      },
+    });
+
+    const result = await adapter.fetchJobs(wkSource);
+    expect(requestedUrls.some((u) => u.includes("/api/v3/"))).toBe(true);
+    expect(requestedUrls.some((u) => u.includes("/api/v1/widget/"))).toBe(true);
+    expect(result.jobs).toHaveLength(1);
+    expect(result.jobs[0].externalJobId).toBe("LEG-1");
+  });
+
+  it("paces Workable boards sequentially and trips 429 circuit breaker preserving active jobs", async () => {
+    const sleepCalls: number[] = [];
+    const fetchOrder: string[] = [];
+    const activeJobs = new Map<string, { status: string; missingRunCount: number }>([
+      ["comp-w1", { status: "ACTIVE", missingRunCount: 1 }],
+      ["comp-w2", { status: "ACTIVE", missingRunCount: 1 }],
+      ["comp-w3", { status: "ACTIVE", missingRunCount: 1 }],
+    ]);
+
+    const jobUpdateManySpy = vi.fn(async () => ({ count: 0 }));
+    const sourceUpdateSpy = vi.fn(async ({ data }: { data: Record<string, unknown> }) => data);
+
+    const fakePrisma = {
+      jobSource: {
+        findMany: async () => [
+          {
+            id: "src-w1",
+            companyId: "comp-w1",
+            provider: "WORKABLE",
+            boardIdentifier: "w1",
+            feedUrl: "https://apply.workable.com/api/v1/widget/accounts/w1?details=true",
+            company: { id: "comp-w1", name: "W1", careersUrl: "https://apply.workable.com/w1/" },
+          },
+          {
+            id: "src-w2",
+            companyId: "comp-w2",
+            provider: "WORKABLE",
+            boardIdentifier: "w2",
+            feedUrl: "https://apply.workable.com/api/v1/widget/accounts/w2?details=true",
+            company: { id: "comp-w2", name: "W2", careersUrl: "https://apply.workable.com/w2/" },
+          },
+          {
+            id: "src-w3",
+            companyId: "comp-w3",
+            provider: "WORKABLE",
+            boardIdentifier: "w3",
+            feedUrl: "https://apply.workable.com/api/v1/widget/accounts/w3?details=true",
+            company: { id: "comp-w3", name: "W3", careersUrl: "https://apply.workable.com/w3/" },
+          },
+        ],
+        update: sourceUpdateSpy,
+      },
+      ingestionRun: {
+        create: async ({ data }: { data: Record<string, unknown> }) => ({
+          id: `run-${data.jobSourceId}`,
+          ...data,
+        }),
+        update: async ({ data }: { data: Record<string, unknown> }) => data,
+      },
+      job: {
+        findMany: async ({ where }: { where: { companyId: string } }) => [
+          {
+            id: `job-${where.companyId}`,
+            companyId: where.companyId,
+            jobSourceId: where.companyId.replace("comp-", "src-"),
+            externalId: `ext-${where.companyId}`,
+            fingerprint: `${where.companyId}::eng::bengaluru`,
+            contentHash: "h1",
+            status: "ACTIVE",
+            missingRunCount: 1,
+            descriptionText: "Keep intact",
+          },
+        ],
+        updateMany: jobUpdateManySpy,
+        count: async () => 3,
+        groupBy: async () => [],
+      },
+      jobSkill: {
+        groupBy: async () => [],
+      },
+      jobSnapshot: {
+        create: async () => ({}),
+      },
+    } as unknown as PrismaClient;
+
+    const fakeWorkableAdapter: ATSAdapter = {
+      provider: "WORKABLE",
+      supportsDiffFetch: true,
+      fetchJobs: async (source) => {
+        fetchOrder.push(source.boardIdentifier);
+        if (source.boardIdentifier === "w1") {
+          return { jobs: [], unchangedExternalIds: ["ext-comp-w1"] };
+        }
+        if (source.boardIdentifier === "w2") {
+          throw new HttpRequestError(
+            "HTTP 429 Too Many Requests for workable",
+            source.feedUrl,
+            429,
+            true,
+          );
+        }
+        throw new Error("w3 should have been skipped by circuit breaker");
+      },
+    };
+
+    const summary = await runAllIngestion({
+      prisma: fakePrisma,
+      adapters: { WORKABLE: fakeWorkableAdapter },
+      triggerSource: "test",
+      sleepImpl: async (ms) => {
+        sleepCalls.push(ms);
+      },
+    });
+
+    // w1 ran, slept >= 1500ms, w2 hit 429 and tripped circuit breaker, w3 was skipped!
+    expect(fetchOrder).toEqual(["w1", "w2"]);
+    expect(sleepCalls).toEqual([WORKABLE_BOARD_DELAY_MS]);
+
+    const w3Result = summary.results.find((r) => r.boardIdentifier === "w3");
+    expect(w3Result?.skipped).toBe(true);
+    expect(w3Result?.jobsClosed).toBe(0);
+    expect(summary.totalClosed).toBe(0);
+    expect(activeJobs.get("comp-w2")?.status).toBe("ACTIVE");
+    expect(activeJobs.get("comp-w3")?.status).toBe("ACTIVE");
+    // w2 incremented consecutiveFailures; w3 was NOT updated or closed at all
+    expect(sourceUpdateSpy).toHaveBeenCalledTimes(2);
   });
 });

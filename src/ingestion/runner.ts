@@ -8,7 +8,13 @@ import { recruiteeAdapter } from "@/ingestion/adapters/recruitee";
 import { ripplingAdapter } from "@/ingestion/adapters/rippling";
 import { smartRecruitersAdapter } from "@/ingestion/adapters/smartrecruiters";
 import { workableAdapter } from "@/ingestion/adapters/workable";
-import { mapWithConcurrency } from "@/ingestion/http";
+import {
+  defaultSleep,
+  HttpRequestError,
+  isRateLimitError,
+  mapWithConcurrency,
+} from "@/ingestion/http";
+import { isIndiaOnlyEnabled, isIndiaRelevantJob } from "@/ingestion/india-filter";
 import { normalizeRawJob, normalizeTitleText } from "@/ingestion/normalizer";
 import {
   ATS_PROVIDERS,
@@ -46,6 +52,27 @@ const ADAPTERS: Record<SupportedAtsProvider, ATSAdapter> = {
 
 const SUPPORTED_PROVIDER_SET = new Set<string>(ATS_PROVIDERS);
 const RUNNER_CONCURRENCY = 3;
+export const WORKABLE_BOARD_DELAY_MS = 1_500;
+export const UPDATE_MANY_CHUNK_SIZE = 500;
+export const AUTO_QUARANTINE_THRESHOLD = 5;
+export const AUTO_QUARANTINE_REASON =
+  "Auto-quarantined after 5 consecutive 404/410 responses";
+
+function isPermanentNotFoundError(error: unknown, errorMessage: string): boolean {
+  if (error instanceof HttpRequestError) {
+    return error.statusCode === 404 || error.statusCode === 410;
+  }
+  return /\bHTTP (404|410)\b/.test(errorMessage);
+}
+
+function chunkIds<T>(items: readonly T[], chunkSize: number): T[][] {
+  if (items.length === 0) return [];
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += chunkSize) {
+    chunks.push(items.slice(i, i + chunkSize));
+  }
+  return chunks;
+}
 
 export interface ExistingJobRecord {
   id: string;
@@ -111,6 +138,8 @@ export interface SourceIngestionResult {
   jobsFailed: number;
   durationMs: number;
   errorMessage: string | null;
+  errorStatusCode?: number | null;
+  skipped?: boolean;
 }
 
 export interface FullIngestionSummary {
@@ -138,7 +167,17 @@ export interface IngestionRunnerOptions {
     boardIdentifier?: string;
     companySlug?: string;
   };
+  shard?: { index: number; total: number };
+  skipSnapshot?: boolean;
+  indiaOnly?: boolean;
   concurrency?: number;
+  sleepImpl?: (ms: number) => Promise<void>;
+}
+
+/** Deterministic modulo sharding for parallel GitHub Actions ingestion jobs. */
+export function selectShard<T>(items: readonly T[], shardIndex: number, totalShards: number): T[] {
+  if (totalShards <= 1) return [...items];
+  return items.filter((_, idx) => idx % totalShards === shardIndex);
 }
 
 function toSupportedProvider(provider: string): SupportedAtsProvider | null {
@@ -216,6 +255,7 @@ export async function ingestSingleSource(
   source: JobSourceConfig,
   adapter: ATSAdapter,
   triggerSource: string,
+  options: { indiaOnly?: boolean } = {},
 ): Promise<SourceIngestionResult> {
   const startedAt = new Date();
   const startedPerf = performance.now();
@@ -273,10 +313,21 @@ export async function ingestSingleSource(
       }
     }
 
+    const indiaOnly = options.indiaOnly ?? isIndiaOnlyEnabled();
     const fetchOutput = unwrapFetchResult(
-      await adapter.fetchJobs(source, { existingActiveJobs }),
+      await adapter.fetchJobs(source, { existingActiveJobs, indiaOnly }),
     );
-    const rawJobs = fetchOutput.jobs;
+    const rawJobs = indiaOnly
+      ? fetchOutput.jobs.filter((raw) =>
+          isIndiaRelevantJob({
+            title: raw.title,
+            location: raw.location,
+            secondaryLocations: raw.secondaryLocations,
+            isRemote: raw.isRemoteHint,
+            workMode: raw.workplaceTypeRaw,
+          }),
+        )
+      : fetchOutput.jobs;
     const unchangedExternalIds = fetchOutput.unchangedExternalIds;
     jobsFetched = rawJobs.length + unchangedExternalIds.length;
 
@@ -482,10 +533,10 @@ export async function ingestSingleSource(
       }
     }
 
-    // 2. Bulk touch unchanged active jobs
-    if (toTouchIds.length > 0) {
+    // 2. Batched touch for unchanged active jobs (chunks of 500 — never row-by-row)
+    for (const idChunk of chunkIds(toTouchIds, UPDATE_MANY_CHUNK_SIZE)) {
       await prisma.job.updateMany({
-        where: { id: { in: toTouchIds } },
+        where: { id: { in: idChunk } },
         data: {
           lastSeenAt: startedAt,
           lastVerifiedAt: startedAt,
@@ -534,6 +585,7 @@ export async function ingestSingleSource(
             ? {
                 repostCount: item.previousRepostCount + 1,
                 lastReopenedAt: startedAt,
+                closedAt: null,
               }
             : {}),
         },
@@ -578,13 +630,16 @@ export async function ingestSingleSource(
     }
 
     if (closurePlan.closeIds.length > 0) {
-      await prisma.job.updateMany({
-        where: { id: { in: closurePlan.closeIds } },
-        data: {
-          status: "CLOSED",
-          missingRunCount: { increment: 1 },
-        },
-      });
+      for (const closeChunk of chunkIds(closurePlan.closeIds, UPDATE_MANY_CHUNK_SIZE)) {
+        await prisma.job.updateMany({
+          where: { id: { in: closeChunk } },
+          data: {
+            status: "CLOSED",
+            closedAt: startedAt,
+            missingRunCount: { increment: 1 },
+          },
+        });
+      }
       jobsClosed = closurePlan.closeIds.length;
       for (const closedJobId of closurePlan.closeIds) {
         lifecycleEventsToCreate.push({
@@ -628,6 +683,7 @@ export async function ingestSingleSource(
         lastSyncedAt: completedAt,
         consecutiveFailures: 0,
         lastError: null,
+        pausedReason: null,
       },
     });
 
@@ -651,6 +707,18 @@ export async function ingestSingleSource(
     const completedAt = new Date();
     const durationMs = Math.round(performance.now() - startedPerf);
     const errorMessage = error instanceof Error ? error.message : String(error);
+    const permanentNotFound = isPermanentNotFoundError(error, errorMessage);
+    const errorStatusCode = isRateLimitError(error)
+      ? 429
+      : /\bHTTP 429\b/.test(errorMessage)
+        ? 429
+        : error instanceof HttpRequestError
+          ? error.statusCode
+          : permanentNotFound
+            ? /\bHTTP 410\b/.test(errorMessage)
+              ? 410
+              : 404
+            : null;
 
     await prisma.ingestionRun.update({
       where: { id: runRecord.id },
@@ -667,13 +735,45 @@ export async function ingestSingleSource(
       },
     });
 
-    await prisma.jobSource.update({
-      where: { id: source.id },
-      data: {
-        consecutiveFailures: { increment: 1 },
-        lastError: errorMessage,
-      },
-    });
+    if (permanentNotFound) {
+      // Only 404/410 (deleted board / switched ATS) count toward auto-quarantine
+      const updatedSource = (await prisma.jobSource.update({
+        where: { id: source.id },
+        data: {
+          consecutiveFailures: { increment: 1 },
+          lastError: errorMessage,
+        },
+        select: { consecutiveFailures: true },
+      })) as { consecutiveFailures?: number } | undefined;
+
+      if (
+        typeof updatedSource?.consecutiveFailures === "number" &&
+        updatedSource.consecutiveFailures >= AUTO_QUARANTINE_THRESHOLD
+      ) {
+        await prisma.jobSource.update({
+          where: { id: source.id },
+          data: {
+            isActive: false,
+            pausedReason: AUTO_QUARANTINE_REASON,
+          },
+        });
+        logger.warn("Auto-quarantined dead ATS source after consecutive 404/410 errors", {
+          sourceId: source.id,
+          provider: source.provider,
+          boardIdentifier: source.boardIdentifier,
+          consecutiveFailures: updatedSource.consecutiveFailures,
+          pausedReason: AUTO_QUARANTINE_REASON,
+        });
+      }
+    } else {
+      // Transient 429/5xx/network errors never increment quarantine counter
+      await prisma.jobSource.update({
+        where: { id: source.id },
+        data: {
+          lastError: errorMessage,
+        },
+      });
+    }
 
     logger.error("ATS source ingestion failed; active jobs preserved", {
       sourceId: source.id,
@@ -695,6 +795,7 @@ export async function ingestSingleSource(
       jobsFailed,
       durationMs,
       errorMessage,
+      errorStatusCode,
     };
   }
 }
@@ -806,23 +907,102 @@ export async function runAllIngestion(
     orderBy: [{ provider: "asc" }, { boardIdentifier: "asc" }],
   });
 
-  const runnableSources = interleaveSourcesByProvider(
-    sources
-      .map((source) => {
-        const provider = toSupportedProvider(source.provider);
-        if (!provider) return null;
-        const adapter = adapters[provider];
-        if (!adapter) return null;
-        return { source, provider, adapter };
-      })
-      .filter((entry): entry is NonNullable<typeof entry> => entry !== null),
+  const allRunnableRaw = sources
+    .map((source) => {
+      const provider = toSupportedProvider(source.provider);
+      if (!provider) return null;
+      const adapter = adapters[provider];
+      if (!adapter) return null;
+      return { source, provider, adapter };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+  const allRunnable = options.shard
+    ? selectShard(allRunnableRaw, options.shard.index, options.shard.total)
+    : allRunnableRaw;
+
+  const indiaOnly = options.indiaOnly ?? isIndiaOnlyEnabled();
+
+  // Partition WORKABLE sources so they ALWAYS execute strictly sequentially
+  // (concurrency = 1, >= 1500ms spacing) with a per-run 429 circuit breaker.
+  const workableSources = allRunnable.filter((entry) => entry.provider === "WORKABLE");
+  const otherSources = interleaveSourcesByProvider(
+    allRunnable.filter((entry) => entry.provider !== "WORKABLE"),
   );
 
   const concurrency = Math.max(1, Math.min(options.concurrency ?? RUNNER_CONCURRENCY, 3));
-  const results = await mapWithConcurrency(
-    runnableSources,
-    concurrency,
-    async ({ source, provider, adapter }) =>
+  const sleepFn = options.sleepImpl ?? defaultSleep;
+
+  const runWorkableQueue = async (): Promise<SourceIngestionResult[]> => {
+    const queueResults: SourceIngestionResult[] = [];
+    let circuitOpen = false;
+
+    for (let i = 0; i < workableSources.length; i += 1) {
+      const { source, provider, adapter } = workableSources[i];
+      if (circuitOpen) {
+        logger.warn("Skipping Workable source due to active 429 circuit breaker", {
+          sourceId: source.id,
+          boardIdentifier: source.boardIdentifier,
+          companyName: source.company.name,
+        });
+        queueResults.push({
+          sourceId: source.id,
+          companyName: source.company.name,
+          provider,
+          boardIdentifier: source.boardIdentifier,
+          status: "FAILED",
+          jobsFetched: 0,
+          jobsInserted: 0,
+          jobsUpdated: 0,
+          jobsClosed: 0,
+          jobsFailed: 0,
+          durationMs: 0,
+          errorMessage: "Skipped by Workable 429 circuit breaker; active jobs preserved",
+          errorStatusCode: 429,
+          skipped: true,
+        });
+        continue;
+      }
+
+      if (i > 0) {
+        await sleepFn(WORKABLE_BOARD_DELAY_MS);
+      }
+
+      const result = await ingestSingleSource(
+        prisma,
+        {
+          id: source.id,
+          companyId: source.companyId,
+          companyName: source.company.name,
+          provider,
+          boardIdentifier: source.boardIdentifier,
+          feedUrl: source.feedUrl,
+          careersUrl: source.company.careersUrl,
+        },
+        adapter,
+        triggerSource,
+        { indiaOnly },
+      );
+      queueResults.push(result);
+
+      if (
+        result.status === "FAILED" &&
+        (result.errorStatusCode === 429 || /\bHTTP 429\b/.test(result.errorMessage ?? ""))
+      ) {
+        circuitOpen = true;
+        logger.warn("Workable 429 circuit breaker tripped; skipping remaining Workable boards", {
+          sourceId: source.id,
+          boardIdentifier: source.boardIdentifier,
+          remainingSkipped: workableSources.length - i - 1,
+        });
+      }
+    }
+
+    return queueResults;
+  };
+
+  const [otherResults, workableResults] = await Promise.all([
+    mapWithConcurrency(otherSources, concurrency, async ({ source, provider, adapter }) =>
       ingestSingleSource(
         prisma,
         {
@@ -836,13 +1016,20 @@ export async function runAllIngestion(
         },
         adapter,
         triggerSource,
+        { indiaOnly },
       ),
-  );
+    ),
+    runWorkableQueue(),
+  ]);
+
+  const results = [...otherResults, ...workableResults];
 
   const totalClosed = results.reduce((sum, r) => sum + r.jobsClosed, 0);
-  await recordAggregateSnapshot(prisma, totalClosed);
-  const lastRunId = results.findLast((r) => Boolean(r.runId))?.runId ?? null;
-  await buildAndPersistMarketSnapshot(lastRunId, prisma);
+  if (!options.skipSnapshot) {
+    await recordAggregateSnapshot(prisma, totalClosed);
+    const lastRunId = results.findLast((r) => Boolean(r.runId))?.runId ?? null;
+    await buildAndPersistMarketSnapshot(lastRunId, prisma);
+  }
 
   const completedAt = new Date();
   const summary: FullIngestionSummary = {

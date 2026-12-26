@@ -462,6 +462,42 @@ function mapJobRowToPublicItem(row: {
   };
 }
 
+/**
+ * Explicit description-free select for job list views, facets, and related openings.
+ * Prevents pulling heavy TEXT `descriptionText` blobs over Neon egress on list pages.
+ */
+export const PUBLIC_JOB_LIST_SELECT = {
+  id: true,
+  title: true,
+  locationRaw: true,
+  city: true,
+  country: true,
+  workMode: true,
+  employmentType: true,
+  department: true,
+  experienceMinYears: true,
+  experienceMaxYears: true,
+  salaryMin: true,
+  salaryMax: true,
+  salaryCurrency: true,
+  salaryInterval: true,
+  jobUrl: true,
+  applyUrl: true,
+  publishedAt: true,
+  firstSeenAt: true,
+  lastSeenAt: true,
+  lastVerifiedAt: true,
+  repostCount: true,
+  company: { select: { name: true, slug: true, careersUrl: true } },
+  jobSource: { select: { provider: true } },
+  skills: {
+    orderBy: { weight: "desc" as const },
+    take: 5,
+    select: { skillName: true },
+  },
+  _count: { select: { skills: true } },
+} satisfies Prisma.JobSelect;
+
 /** Query active ingested jobs from PostgreSQL with database-level filtering, sorting, pagination, and facets. */
 export async function queryActiveJobs(
   filters: JobsFilterInput,
@@ -485,16 +521,7 @@ export async function queryActiveJobs(
       skip,
       take: filters.pageSize,
       orderBy,
-      include: {
-        company: { select: { name: true, slug: true, careersUrl: true } },
-        jobSource: { select: { provider: true } },
-        skills: {
-          orderBy: { weight: "desc" },
-          take: 5,
-          select: { skillName: true },
-        },
-        _count: { select: { skills: true } },
-      },
+      select: PUBLIC_JOB_LIST_SELECT,
     }),
     prisma.job.groupBy({
       by: ["city"],
@@ -609,16 +636,7 @@ export const getJobDetailById = cache(async (id: string): Promise<JobDetailResul
     },
     take: 6,
     orderBy: [{ publishedAt: { sort: "desc", nulls: "last" } }, { firstSeenAt: "desc" }],
-    include: {
-      company: { select: { name: true, slug: true, careersUrl: true } },
-      jobSource: { select: { provider: true } },
-      skills: {
-        orderBy: { weight: "desc" },
-        take: 5,
-        select: { skillName: true },
-      },
-      _count: { select: { skills: true } },
-    },
+    select: PUBLIC_JOB_LIST_SELECT,
   });
 
   return {

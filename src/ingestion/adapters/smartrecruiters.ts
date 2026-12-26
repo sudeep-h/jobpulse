@@ -5,6 +5,7 @@ import {
   mapWithConcurrency,
   type FetchJsonOptions,
 } from "@/ingestion/http";
+import { isIndiaOnlyEnabled, isIndiaRelevantJob } from "@/ingestion/india-filter";
 import type {
   ATSAdapter,
   ExistingActiveJobSnapshot,
@@ -268,12 +269,25 @@ export class SmartRecruitersAdapter implements ATSAdapter {
       }
     }
 
-    // 2. Diff-first partition: skip /detail for unchanged active jobs
+    // 2. Diff-first + India-first partition: skip /detail for non-India and unchanged active jobs
     const existingActiveJobs = context?.existingActiveJobs;
+    const indiaOnly = context?.indiaOnly ?? isIndiaOnlyEnabled();
     const toFetchDetails: SmartRecruitersSummaryPosting[] = [];
     const unchangedExternalIds: string[] = [];
 
     for (const summary of summaries) {
+      if (
+        indiaOnly &&
+        !isIndiaRelevantJob({
+          title: summary.name,
+          location: formatLocation(summary.location),
+          country: summary.location?.country,
+          isRemote: summary.location?.remote,
+          workMode: resolveWorkplaceType(summary.location),
+        })
+      ) {
+        continue;
+      }
       const id = String(summary.id).trim();
       const existing = existingActiveJobs?.get(id);
       if (shouldFetchSmartRecruitersDetail(summary, existing)) {
