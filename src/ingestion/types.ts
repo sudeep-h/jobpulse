@@ -69,6 +69,8 @@ export interface ExistingActiveJobSnapshot {
 
 export interface FetchJobsContext {
   existingActiveJobs: Map<string, ExistingActiveJobSnapshot>;
+  /** When true, diff-first adapters skip /detail calls for non-India/non-worldwide-remote jobs. */
+  indiaOnly?: boolean;
 }
 
 export interface FetchJobsResult {

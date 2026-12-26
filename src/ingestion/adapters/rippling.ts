@@ -5,6 +5,7 @@ import {
   mapWithConcurrency,
   type FetchJsonOptions,
 } from "@/ingestion/http";
+import { isIndiaOnlyEnabled, isIndiaRelevantJob } from "@/ingestion/india-filter";
 import type {
   ATSAdapter,
   ExistingActiveJobSnapshot,
@@ -281,10 +282,22 @@ export class RipplingAdapter implements ATSAdapter {
     }
 
     const existingActiveJobs = context?.existingActiveJobs;
+    const indiaOnly = context?.indiaOnly ?? isIndiaOnlyEnabled();
     const toFetchDetails: RipplingSummaryJob[] = [];
     const unchangedExternalIds: string[] = [];
 
     for (const summary of summaries) {
+      const summaryLocation = extractLocationString(summary.workLocation);
+      if (
+        indiaOnly &&
+        summaryLocation &&
+        !isIndiaRelevantJob({
+          title: summary.name ?? summary.title,
+          location: summaryLocation,
+        })
+      ) {
+        continue;
+      }
       const uuid = String(summary.uuid ?? summary.id ?? "").trim();
       const existing = existingActiveJobs?.get(uuid);
       if (shouldFetchRipplingDetail(summary, existing)) {

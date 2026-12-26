@@ -9,6 +9,7 @@ import { ripplingAdapter } from "@/ingestion/adapters/rippling";
 import { smartRecruitersAdapter } from "@/ingestion/adapters/smartrecruiters";
 import { workableAdapter } from "@/ingestion/adapters/workable";
 import { defaultSleep, isRateLimitError, mapWithConcurrency } from "@/ingestion/http";
+import { isIndiaOnlyEnabled, isIndiaRelevantJob } from "@/ingestion/india-filter";
 import { normalizeRawJob, normalizeTitleText } from "@/ingestion/normalizer";
 import {
   ATS_PROVIDERS,
@@ -141,8 +142,17 @@ export interface IngestionRunnerOptions {
     boardIdentifier?: string;
     companySlug?: string;
   };
+  shard?: { index: number; total: number };
+  skipSnapshot?: boolean;
+  indiaOnly?: boolean;
   concurrency?: number;
   sleepImpl?: (ms: number) => Promise<void>;
+}
+
+/** Deterministic modulo sharding for parallel GitHub Actions ingestion jobs. */
+export function selectShard<T>(items: readonly T[], shardIndex: number, totalShards: number): T[] {
+  if (totalShards <= 1) return [...items];
+  return items.filter((_, idx) => idx % totalShards === shardIndex);
 }
 
 function toSupportedProvider(provider: string): SupportedAtsProvider | null {
@@ -220,6 +230,7 @@ export async function ingestSingleSource(
   source: JobSourceConfig,
   adapter: ATSAdapter,
   triggerSource: string,
+  options: { indiaOnly?: boolean } = {},
 ): Promise<SourceIngestionResult> {
   const startedAt = new Date();
   const startedPerf = performance.now();
@@ -277,10 +288,21 @@ export async function ingestSingleSource(
       }
     }
 
+    const indiaOnly = options.indiaOnly ?? isIndiaOnlyEnabled();
     const fetchOutput = unwrapFetchResult(
-      await adapter.fetchJobs(source, { existingActiveJobs }),
+      await adapter.fetchJobs(source, { existingActiveJobs, indiaOnly }),
     );
-    const rawJobs = fetchOutput.jobs;
+    const rawJobs = indiaOnly
+      ? fetchOutput.jobs.filter((raw) =>
+          isIndiaRelevantJob({
+            title: raw.title,
+            location: raw.location,
+            secondaryLocations: raw.secondaryLocations,
+            isRemote: raw.isRemoteHint,
+            workMode: raw.workplaceTypeRaw,
+          }),
+        )
+      : fetchOutput.jobs;
     const unchangedExternalIds = fetchOutput.unchangedExternalIds;
     jobsFetched = rawJobs.length + unchangedExternalIds.length;
 
@@ -816,7 +838,7 @@ export async function runAllIngestion(
     orderBy: [{ provider: "asc" }, { boardIdentifier: "asc" }],
   });
 
-  const allRunnable = sources
+  const allRunnableRaw = sources
     .map((source) => {
       const provider = toSupportedProvider(source.provider);
       if (!provider) return null;
@@ -825,6 +847,12 @@ export async function runAllIngestion(
       return { source, provider, adapter };
     })
     .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+  const allRunnable = options.shard
+    ? selectShard(allRunnableRaw, options.shard.index, options.shard.total)
+    : allRunnableRaw;
+
+  const indiaOnly = options.indiaOnly ?? isIndiaOnlyEnabled();
 
   // Partition WORKABLE sources so they ALWAYS execute strictly sequentially
   // (concurrency = 1, >= 1500ms spacing) with a per-run 429 circuit breaker.
@@ -884,6 +912,7 @@ export async function runAllIngestion(
         },
         adapter,
         triggerSource,
+        { indiaOnly },
       );
       queueResults.push(result);
 
@@ -918,6 +947,7 @@ export async function runAllIngestion(
         },
         adapter,
         triggerSource,
+        { indiaOnly },
       ),
     ),
     runWorkableQueue(),
@@ -926,9 +956,11 @@ export async function runAllIngestion(
   const results = [...otherResults, ...workableResults];
 
   const totalClosed = results.reduce((sum, r) => sum + r.jobsClosed, 0);
-  await recordAggregateSnapshot(prisma, totalClosed);
-  const lastRunId = results.findLast((r) => Boolean(r.runId))?.runId ?? null;
-  await buildAndPersistMarketSnapshot(lastRunId, prisma);
+  if (!options.skipSnapshot) {
+    await recordAggregateSnapshot(prisma, totalClosed);
+    const lastRunId = results.findLast((r) => Boolean(r.runId))?.runId ?? null;
+    await buildAndPersistMarketSnapshot(lastRunId, prisma);
+  }
 
   const completedAt = new Date();
   const summary: FullIngestionSummary = {

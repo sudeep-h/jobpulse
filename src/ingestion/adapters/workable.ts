@@ -6,6 +6,7 @@ import {
   RequestThrottle,
   type FetchJsonOptions,
 } from "@/ingestion/http";
+import { isIndiaOnlyEnabled, isIndiaRelevantJob } from "@/ingestion/india-filter";
 import type {
   ATSAdapter,
   ExistingActiveJobSnapshot,
@@ -407,12 +408,38 @@ export class WorkableAdapter implements ATSAdapter {
       token = nextToken;
     }
 
-    // 2. Diff-first partition: skip v2 /detail for unchanged active jobs
+    // 2. Diff-first + India-first partition: skip v2 /detail for non-India and unchanged active jobs
     const existingActiveJobs = context?.existingActiveJobs;
+    const indiaOnly = context?.indiaOnly ?? isIndiaOnlyEnabled();
     const toFetchDetails: WorkableV3SummaryJob[] = [];
     const unchangedExternalIds: string[] = [];
 
     for (const summary of summaries) {
+      if (indiaOnly) {
+        const primaryLoc = formatLocationParts([
+          summary.location?.city,
+          summary.location?.region,
+          summary.location?.country,
+        ]);
+        const secondaryLocs = Array.isArray(summary.locations)
+          ? summary.locations
+              .filter((l) => l && !l.hidden)
+              .map((l) => formatLocationParts([l.city, l.region, l.country]))
+              .filter(Boolean)
+          : [];
+        if (
+          !isIndiaRelevantJob({
+            title: summary.title,
+            location: primaryLoc || secondaryLocs[0],
+            secondaryLocations: secondaryLocs,
+            country: summary.location?.country ?? summary.location?.countryCode,
+            isRemote: summary.remote,
+            workMode: summary.workplace,
+          })
+        ) {
+          continue;
+        }
+      }
       const shortcode = String(summary.shortcode ?? summary.id ?? "").trim();
       const existing = existingActiveJobs?.get(shortcode);
       if (shouldFetchWorkableDetail(summary, existing)) {

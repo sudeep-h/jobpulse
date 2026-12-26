@@ -1,13 +1,61 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { PrismaClient } from "@prisma/client";
-import { VERIFIED_COMPANY_SOURCES } from "../src/ingestion/registry";
+import { VERIFIED_COMPANY_SOURCES, type VerifiedCompanySource } from "../src/ingestion/registry";
 
 const prisma = new PrismaClient();
+const DISCOVERED_CATALOG_PATH = path.join(
+  process.cwd(),
+  "src",
+  "ingestion",
+  "discovered-catalog.json",
+);
+
+function loadMergedSources(): VerifiedCompanySource[] {
+  const merged: VerifiedCompanySource[] = [];
+  const seenSlugs = new Set<string>();
+  const seenSources = new Set<string>();
+
+  const addEntry = (entry: VerifiedCompanySource) => {
+    const sourceKey = `${entry.provider}::${entry.boardIdentifier.toLowerCase()}`;
+    if (seenSlugs.has(entry.slug) || seenSources.has(sourceKey)) {
+      return;
+    }
+    seenSlugs.add(entry.slug);
+    seenSources.add(sourceKey);
+    merged.push(entry);
+  };
+
+  for (const entry of VERIFIED_COMPANY_SOURCES) {
+    addEntry(entry);
+  }
+
+  if (existsSync(DISCOVERED_CATALOG_PATH)) {
+    try {
+      const discovered = JSON.parse(
+        readFileSync(DISCOVERED_CATALOG_PATH, "utf8"),
+      ) as VerifiedCompanySource[];
+      if (Array.isArray(discovered)) {
+        for (const entry of discovered) {
+          if (entry && entry.slug && entry.provider && entry.boardIdentifier && entry.feedUrl) {
+            addEntry(entry);
+          }
+        }
+      }
+    } catch (error) {
+      console.warn("Warning: failed to load discovered-catalog.json; continuing with verified list:", error);
+    }
+  }
+
+  return merged;
+}
 
 async function seedVerifiedSources() {
+  const sourcesToSeed = loadMergedSources();
   let companiesUpserted = 0;
   let sourcesUpserted = 0;
 
-  for (const entry of VERIFIED_COMPANY_SOURCES) {
+  for (const entry of sourcesToSeed) {
     const company = await prisma.company.upsert({
       where: { slug: entry.slug },
       update: {
