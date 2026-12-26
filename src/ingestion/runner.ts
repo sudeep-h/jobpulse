@@ -8,7 +8,7 @@ import { recruiteeAdapter } from "@/ingestion/adapters/recruitee";
 import { ripplingAdapter } from "@/ingestion/adapters/rippling";
 import { smartRecruitersAdapter } from "@/ingestion/adapters/smartrecruiters";
 import { workableAdapter } from "@/ingestion/adapters/workable";
-import { mapWithConcurrency } from "@/ingestion/http";
+import { defaultSleep, isRateLimitError, mapWithConcurrency } from "@/ingestion/http";
 import { normalizeRawJob, normalizeTitleText } from "@/ingestion/normalizer";
 import {
   ATS_PROVIDERS,
@@ -46,6 +46,7 @@ const ADAPTERS: Record<SupportedAtsProvider, ATSAdapter> = {
 
 const SUPPORTED_PROVIDER_SET = new Set<string>(ATS_PROVIDERS);
 const RUNNER_CONCURRENCY = 3;
+export const WORKABLE_BOARD_DELAY_MS = 1_500;
 
 export interface ExistingJobRecord {
   id: string;
@@ -111,6 +112,8 @@ export interface SourceIngestionResult {
   jobsFailed: number;
   durationMs: number;
   errorMessage: string | null;
+  errorStatusCode?: number | null;
+  skipped?: boolean;
 }
 
 export interface FullIngestionSummary {
@@ -139,6 +142,7 @@ export interface IngestionRunnerOptions {
     companySlug?: string;
   };
   concurrency?: number;
+  sleepImpl?: (ms: number) => Promise<void>;
 }
 
 function toSupportedProvider(provider: string): SupportedAtsProvider | null {
@@ -651,6 +655,11 @@ export async function ingestSingleSource(
     const completedAt = new Date();
     const durationMs = Math.round(performance.now() - startedPerf);
     const errorMessage = error instanceof Error ? error.message : String(error);
+    const errorStatusCode = isRateLimitError(error)
+      ? 429
+      : /\bHTTP 429\b/.test(errorMessage)
+        ? 429
+        : null;
 
     await prisma.ingestionRun.update({
       where: { id: runRecord.id },
@@ -695,6 +704,7 @@ export async function ingestSingleSource(
       jobsFailed,
       durationMs,
       errorMessage,
+      errorStatusCode,
     };
   }
 }
@@ -806,23 +816,95 @@ export async function runAllIngestion(
     orderBy: [{ provider: "asc" }, { boardIdentifier: "asc" }],
   });
 
-  const runnableSources = interleaveSourcesByProvider(
-    sources
-      .map((source) => {
-        const provider = toSupportedProvider(source.provider);
-        if (!provider) return null;
-        const adapter = adapters[provider];
-        if (!adapter) return null;
-        return { source, provider, adapter };
-      })
-      .filter((entry): entry is NonNullable<typeof entry> => entry !== null),
+  const allRunnable = sources
+    .map((source) => {
+      const provider = toSupportedProvider(source.provider);
+      if (!provider) return null;
+      const adapter = adapters[provider];
+      if (!adapter) return null;
+      return { source, provider, adapter };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+  // Partition WORKABLE sources so they ALWAYS execute strictly sequentially
+  // (concurrency = 1, >= 1500ms spacing) with a per-run 429 circuit breaker.
+  const workableSources = allRunnable.filter((entry) => entry.provider === "WORKABLE");
+  const otherSources = interleaveSourcesByProvider(
+    allRunnable.filter((entry) => entry.provider !== "WORKABLE"),
   );
 
   const concurrency = Math.max(1, Math.min(options.concurrency ?? RUNNER_CONCURRENCY, 3));
-  const results = await mapWithConcurrency(
-    runnableSources,
-    concurrency,
-    async ({ source, provider, adapter }) =>
+  const sleepFn = options.sleepImpl ?? defaultSleep;
+
+  const runWorkableQueue = async (): Promise<SourceIngestionResult[]> => {
+    const queueResults: SourceIngestionResult[] = [];
+    let circuitOpen = false;
+
+    for (let i = 0; i < workableSources.length; i += 1) {
+      const { source, provider, adapter } = workableSources[i];
+      if (circuitOpen) {
+        logger.warn("Skipping Workable source due to active 429 circuit breaker", {
+          sourceId: source.id,
+          boardIdentifier: source.boardIdentifier,
+          companyName: source.company.name,
+        });
+        queueResults.push({
+          sourceId: source.id,
+          companyName: source.company.name,
+          provider,
+          boardIdentifier: source.boardIdentifier,
+          status: "FAILED",
+          jobsFetched: 0,
+          jobsInserted: 0,
+          jobsUpdated: 0,
+          jobsClosed: 0,
+          jobsFailed: 0,
+          durationMs: 0,
+          errorMessage: "Skipped by Workable 429 circuit breaker; active jobs preserved",
+          errorStatusCode: 429,
+          skipped: true,
+        });
+        continue;
+      }
+
+      if (i > 0) {
+        await sleepFn(WORKABLE_BOARD_DELAY_MS);
+      }
+
+      const result = await ingestSingleSource(
+        prisma,
+        {
+          id: source.id,
+          companyId: source.companyId,
+          companyName: source.company.name,
+          provider,
+          boardIdentifier: source.boardIdentifier,
+          feedUrl: source.feedUrl,
+          careersUrl: source.company.careersUrl,
+        },
+        adapter,
+        triggerSource,
+      );
+      queueResults.push(result);
+
+      if (
+        result.status === "FAILED" &&
+        (result.errorStatusCode === 429 || /\bHTTP 429\b/.test(result.errorMessage ?? ""))
+      ) {
+        circuitOpen = true;
+        logger.warn("Workable 429 circuit breaker tripped; skipping remaining Workable boards", {
+          sourceId: source.id,
+          boardIdentifier: source.boardIdentifier,
+          remainingSkipped: workableSources.length - i - 1,
+        });
+      }
+    }
+
+    return queueResults;
+  };
+
+  const [otherResults, workableResults] = await Promise.all([
+    mapWithConcurrency(otherSources, concurrency, async ({ source, provider, adapter }) =>
       ingestSingleSource(
         prisma,
         {
@@ -837,7 +919,11 @@ export async function runAllIngestion(
         adapter,
         triggerSource,
       ),
-  );
+    ),
+    runWorkableQueue(),
+  ]);
+
+  const results = [...otherResults, ...workableResults];
 
   const totalClosed = results.reduce((sum, r) => sum + r.jobsClosed, 0);
   await recordAggregateSnapshot(prisma, totalClosed);
