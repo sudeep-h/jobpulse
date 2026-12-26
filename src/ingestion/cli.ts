@@ -1,4 +1,5 @@
 import { loadEnvConfig } from "@next/env";
+import { runStorageMaintenance } from "@/ingestion/maintenance";
 import { recordAggregateSnapshot, runAllIngestion } from "@/ingestion/runner";
 import { ATS_PROVIDERS, type SupportedAtsProvider } from "@/ingestion/types";
 import { buildAndPersistMarketSnapshot } from "@/lib/intelligence/snapshot-builder";
@@ -11,6 +12,7 @@ export interface IngestionCliOptions {
   shard?: { index: number; total: number };
   skipSnapshot: boolean;
   snapshotOnly: boolean;
+  maintenanceOnly: boolean;
 }
 
 const VALID_PROVIDER_SET = new Set<string>(ATS_PROVIDERS);
@@ -20,12 +22,15 @@ export function parseIngestionCliArgs(argv: readonly string[]): IngestionCliOpti
   let shard: { index: number; total: number } | undefined;
   let skipSnapshot = false;
   let snapshotOnly = false;
+  let maintenanceOnly = false;
 
   for (const arg of argv) {
     if (arg === "--skip-snapshot") {
       skipSnapshot = true;
     } else if (arg === "--snapshot-only") {
       snapshotOnly = true;
+    } else if (arg === "--maintenance") {
+      maintenanceOnly = true;
     } else if (arg.startsWith("--provider=")) {
       const value = arg.slice("--provider=".length).trim().toUpperCase();
       if (!VALID_PROVIDER_SET.has(value)) {
@@ -49,17 +54,26 @@ export function parseIngestionCliArgs(argv: readonly string[]): IngestionCliOpti
     }
   }
 
-  return { provider, shard, skipSnapshot, snapshotOnly };
+  return { provider, shard, skipSnapshot, snapshotOnly, maintenanceOnly };
 }
 
 async function main() {
   const opts = parseIngestionCliArgs(process.argv.slice(2));
   const prisma = getPrisma();
   try {
+    if (opts.maintenanceOnly) {
+      const maintenance = await runStorageMaintenance(prisma);
+      console.log(JSON.stringify({ event: "maintenance_completed", ...maintenance }, null, 2));
+      return;
+    }
+
     if (opts.snapshotOnly) {
       await recordAggregateSnapshot(prisma, 0);
       await buildAndPersistMarketSnapshot(null, prisma);
-      console.log(JSON.stringify({ event: "snapshot_refreshed", status: "ok" }, null, 2));
+      const maintenance = await runStorageMaintenance(prisma);
+      console.log(
+        JSON.stringify({ event: "snapshot_refreshed", status: "ok", maintenance }, null, 2),
+      );
       return;
     }
 

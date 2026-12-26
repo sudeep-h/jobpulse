@@ -8,7 +8,12 @@ import { recruiteeAdapter } from "@/ingestion/adapters/recruitee";
 import { ripplingAdapter } from "@/ingestion/adapters/rippling";
 import { smartRecruitersAdapter } from "@/ingestion/adapters/smartrecruiters";
 import { workableAdapter } from "@/ingestion/adapters/workable";
-import { defaultSleep, isRateLimitError, mapWithConcurrency } from "@/ingestion/http";
+import {
+  defaultSleep,
+  HttpRequestError,
+  isRateLimitError,
+  mapWithConcurrency,
+} from "@/ingestion/http";
 import { isIndiaOnlyEnabled, isIndiaRelevantJob } from "@/ingestion/india-filter";
 import { normalizeRawJob, normalizeTitleText } from "@/ingestion/normalizer";
 import {
@@ -48,6 +53,26 @@ const ADAPTERS: Record<SupportedAtsProvider, ATSAdapter> = {
 const SUPPORTED_PROVIDER_SET = new Set<string>(ATS_PROVIDERS);
 const RUNNER_CONCURRENCY = 3;
 export const WORKABLE_BOARD_DELAY_MS = 1_500;
+export const UPDATE_MANY_CHUNK_SIZE = 500;
+export const AUTO_QUARANTINE_THRESHOLD = 5;
+export const AUTO_QUARANTINE_REASON =
+  "Auto-quarantined after 5 consecutive 404/410 responses";
+
+function isPermanentNotFoundError(error: unknown, errorMessage: string): boolean {
+  if (error instanceof HttpRequestError) {
+    return error.statusCode === 404 || error.statusCode === 410;
+  }
+  return /\bHTTP (404|410)\b/.test(errorMessage);
+}
+
+function chunkIds<T>(items: readonly T[], chunkSize: number): T[][] {
+  if (items.length === 0) return [];
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += chunkSize) {
+    chunks.push(items.slice(i, i + chunkSize));
+  }
+  return chunks;
+}
 
 export interface ExistingJobRecord {
   id: string;
@@ -508,10 +533,10 @@ export async function ingestSingleSource(
       }
     }
 
-    // 2. Bulk touch unchanged active jobs
-    if (toTouchIds.length > 0) {
+    // 2. Batched touch for unchanged active jobs (chunks of 500 — never row-by-row)
+    for (const idChunk of chunkIds(toTouchIds, UPDATE_MANY_CHUNK_SIZE)) {
       await prisma.job.updateMany({
-        where: { id: { in: toTouchIds } },
+        where: { id: { in: idChunk } },
         data: {
           lastSeenAt: startedAt,
           lastVerifiedAt: startedAt,
@@ -560,6 +585,7 @@ export async function ingestSingleSource(
             ? {
                 repostCount: item.previousRepostCount + 1,
                 lastReopenedAt: startedAt,
+                closedAt: null,
               }
             : {}),
         },
@@ -604,13 +630,16 @@ export async function ingestSingleSource(
     }
 
     if (closurePlan.closeIds.length > 0) {
-      await prisma.job.updateMany({
-        where: { id: { in: closurePlan.closeIds } },
-        data: {
-          status: "CLOSED",
-          missingRunCount: { increment: 1 },
-        },
-      });
+      for (const closeChunk of chunkIds(closurePlan.closeIds, UPDATE_MANY_CHUNK_SIZE)) {
+        await prisma.job.updateMany({
+          where: { id: { in: closeChunk } },
+          data: {
+            status: "CLOSED",
+            closedAt: startedAt,
+            missingRunCount: { increment: 1 },
+          },
+        });
+      }
       jobsClosed = closurePlan.closeIds.length;
       for (const closedJobId of closurePlan.closeIds) {
         lifecycleEventsToCreate.push({
@@ -654,6 +683,7 @@ export async function ingestSingleSource(
         lastSyncedAt: completedAt,
         consecutiveFailures: 0,
         lastError: null,
+        pausedReason: null,
       },
     });
 
@@ -677,11 +707,18 @@ export async function ingestSingleSource(
     const completedAt = new Date();
     const durationMs = Math.round(performance.now() - startedPerf);
     const errorMessage = error instanceof Error ? error.message : String(error);
+    const permanentNotFound = isPermanentNotFoundError(error, errorMessage);
     const errorStatusCode = isRateLimitError(error)
       ? 429
       : /\bHTTP 429\b/.test(errorMessage)
         ? 429
-        : null;
+        : error instanceof HttpRequestError
+          ? error.statusCode
+          : permanentNotFound
+            ? /\bHTTP 410\b/.test(errorMessage)
+              ? 410
+              : 404
+            : null;
 
     await prisma.ingestionRun.update({
       where: { id: runRecord.id },
@@ -698,13 +735,45 @@ export async function ingestSingleSource(
       },
     });
 
-    await prisma.jobSource.update({
-      where: { id: source.id },
-      data: {
-        consecutiveFailures: { increment: 1 },
-        lastError: errorMessage,
-      },
-    });
+    if (permanentNotFound) {
+      // Only 404/410 (deleted board / switched ATS) count toward auto-quarantine
+      const updatedSource = (await prisma.jobSource.update({
+        where: { id: source.id },
+        data: {
+          consecutiveFailures: { increment: 1 },
+          lastError: errorMessage,
+        },
+        select: { consecutiveFailures: true },
+      })) as { consecutiveFailures?: number } | undefined;
+
+      if (
+        typeof updatedSource?.consecutiveFailures === "number" &&
+        updatedSource.consecutiveFailures >= AUTO_QUARANTINE_THRESHOLD
+      ) {
+        await prisma.jobSource.update({
+          where: { id: source.id },
+          data: {
+            isActive: false,
+            pausedReason: AUTO_QUARANTINE_REASON,
+          },
+        });
+        logger.warn("Auto-quarantined dead ATS source after consecutive 404/410 errors", {
+          sourceId: source.id,
+          provider: source.provider,
+          boardIdentifier: source.boardIdentifier,
+          consecutiveFailures: updatedSource.consecutiveFailures,
+          pausedReason: AUTO_QUARANTINE_REASON,
+        });
+      }
+    } else {
+      // Transient 429/5xx/network errors never increment quarantine counter
+      await prisma.jobSource.update({
+        where: { id: source.id },
+        data: {
+          lastError: errorMessage,
+        },
+      });
+    }
 
     logger.error("ATS source ingestion failed; active jobs preserved", {
       sourceId: source.id,

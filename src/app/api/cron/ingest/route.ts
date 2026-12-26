@@ -3,6 +3,7 @@ import { revalidateTag } from "next/cache";
 import { connection, NextResponse } from "next/server";
 import { runAllIngestion } from "@/ingestion/runner";
 import { ATS_PROVIDERS, type SupportedAtsProvider } from "@/ingestion/types";
+import { COMPANIES_CACHE_TAG } from "@/lib/companies-query";
 import { getCronEnv } from "@/lib/env";
 import { BadRequestError, UnauthorizedError, withErrorHandler } from "@/lib/errors";
 import { MARKET_INTELLIGENCE_CACHE_TAG } from "@/lib/intelligence/service";
@@ -63,6 +64,7 @@ export const POST = withErrorHandler(async (request) => {
         : undefined,
   });
   revalidateTag(MARKET_INTELLIGENCE_CACHE_TAG, "max");
+  revalidateTag(COMPANIES_CACHE_TAG, "max");
 
   return NextResponse.json(summary, {
     status: 200,

@@ -314,6 +314,7 @@ describe("Board discovery CSV parsing & CLI sharding", () => {
       shard: { index: 1, total: 3 },
       skipSnapshot: true,
       snapshotOnly: false,
+      maintenanceOnly: false,
     });
 
     expect(parseIngestionCliArgs(["--snapshot-only"])).toEqual({
@@ -321,6 +322,15 @@ describe("Board discovery CSV parsing & CLI sharding", () => {
       shard: undefined,
       skipSnapshot: false,
       snapshotOnly: true,
+      maintenanceOnly: false,
+    });
+
+    expect(parseIngestionCliArgs(["--maintenance"])).toEqual({
+      provider: undefined,
+      shard: undefined,
+      skipSnapshot: false,
+      snapshotOnly: false,
+      maintenanceOnly: true,
     });
 
     expect(() => parseIngestionCliArgs(["--provider=INVALID"])).toThrow();

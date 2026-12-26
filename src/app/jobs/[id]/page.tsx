@@ -59,8 +59,15 @@ export async function generateMetadata({ params }: JobPageProps): Promise<Metada
   };
 }
 
-function DescriptionBlocks({ text }: { text: string }) {
+function DescriptionBlocks({ text, status }: { text: string; status: string }) {
   if (!text.trim()) {
+    if (status === "CLOSED") {
+      return (
+        <p className="text-sm text-[#5F6368]">
+          Description archived after 45 days closed.
+        </p>
+      );
+    }
     return (
       <p className="text-sm text-[#5F6368]">
         No full description text was provided by the ATS feed. Use the apply link above to view the
@@ -290,7 +297,7 @@ async function JobDetailContent({ paramsPromise }: { paramsPromise: Promise<{ id
         {/* Main Description */}
         <section className="rounded-2xl border border-[#DADCE0] bg-white p-6 sm:p-8 lg:col-span-2">
           <h2 className="mb-4 text-lg font-semibold text-[#202124]">Role Description</h2>
-          <DescriptionBlocks text={job.descriptionText} />
+          <DescriptionBlocks text={job.descriptionText} status={job.status} />
         </section>
 
         {/* Sidebar: Skills & Source Attribution */}
