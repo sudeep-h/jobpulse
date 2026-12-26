@@ -6,6 +6,7 @@ import { buildPinpointFeedUrl } from "@/ingestion/adapters/pinpoint";
 import { buildRecruiteeFeedUrl } from "@/ingestion/adapters/recruitee";
 import { buildRipplingFeedUrl } from "@/ingestion/adapters/rippling";
 import { buildSmartRecruitersListUrl } from "@/ingestion/adapters/smartrecruiters";
+import { buildWorkableV3ListUrl } from "@/ingestion/adapters/workable";
 import { DEFAULT_USER_AGENT, mapWithConcurrency } from "@/ingestion/http";
 import { VERIFIED_COMPANY_SOURCES, type VerifiedCompanySource } from "@/ingestion/registry";
 import type { SupportedAtsProvider } from "@/ingestion/types";
@@ -35,7 +36,7 @@ function getListUrl(entry: VerifiedCompanySource): string {
     case "SMARTRECRUITERS":
       return buildSmartRecruitersListUrl(entry.boardIdentifier, 0, 100);
     case "WORKABLE":
-      return `https://apply.workable.com/api/v1/widget/accounts/${encodeURIComponent(entry.boardIdentifier)}?details=false`;
+      return buildWorkableV3ListUrl(entry.boardIdentifier);
     case "RECRUITEE":
       return buildRecruiteeFeedUrl(entry.boardIdentifier);
     case "RIPPLING":
@@ -133,6 +134,30 @@ function extractCounts(
   }
 
   if (provider === "WORKABLE") {
+    const v3Results = (payload as { results?: unknown[]; total?: number })?.results;
+    if (Array.isArray(v3Results)) {
+      const typed = v3Results as Array<{
+        remote?: boolean;
+        workplace?: string;
+        location?: { city?: string; region?: string; country?: string };
+        locations?: Array<{ city?: string; country?: string }>;
+      }>;
+      const totalOpen =
+        typeof (payload as { total?: number }).total === "number"
+          ? (payload as { total: number }).total
+          : typed.length;
+      return {
+        totalOpen,
+        indiaOrRemoteOpen: typed.filter((j) => {
+          const extra = (j.locations ?? []).map((l) => `${l.city ?? ""} ${l.country ?? ""}`).join(" ");
+          return isIndiaOrRemote(
+            `${j.location?.city ?? ""} ${j.location?.region ?? ""} ${j.location?.country ?? ""} ${j.workplace ?? ""} ${extra}`,
+            j.remote === true,
+          );
+        }).length,
+      };
+    }
+
     const jobs = Array.isArray((payload as { jobs?: unknown[] })?.jobs)
       ? ((payload as {
           jobs: Array<{
@@ -260,14 +285,41 @@ async function checkBoard(entry: VerifiedCompanySource): Promise<BoardCheckResul
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   try {
-    const response = await fetch(url, {
-      method: "GET",
+    const isWorkableV3 = entry.provider === "WORKABLE";
+    let response = await fetch(url, {
+      method: isWorkableV3 ? "POST" : "GET",
       headers: {
         Accept: "application/json",
         "User-Agent": DEFAULT_USER_AGENT,
+        ...(isWorkableV3 ? { "Content-Type": "application/json" } : {}),
       },
+      ...(isWorkableV3
+        ? {
+            body: JSON.stringify({
+              query: "",
+              location: [],
+              department: [],
+              worktype: [],
+              remote: [],
+            }),
+          }
+        : {}),
       signal: controller.signal,
     });
+
+    if (isWorkableV3 && response.status === 404) {
+      response = await fetch(
+        `https://apply.workable.com/api/v1/widget/accounts/${encodeURIComponent(entry.boardIdentifier)}?details=false`,
+        {
+          method: "GET",
+          headers: {
+            Accept: "application/json",
+            "User-Agent": DEFAULT_USER_AGENT,
+          },
+          signal: controller.signal,
+        },
+      );
+    }
 
     if (!response.ok) {
       return {
@@ -325,7 +377,14 @@ async function main() {
     return;
   }
 
-  const results = await mapWithConcurrency(targets, 2, checkBoard, { delayMs: 400 });
+  const workableTargets = targets.filter((s) => s.provider === "WORKABLE");
+  const otherTargets = targets.filter((s) => s.provider !== "WORKABLE");
+
+  const [otherResults, workableResults] = await Promise.all([
+    mapWithConcurrency(otherTargets, 2, checkBoard, { delayMs: 400 }),
+    mapWithConcurrency(workableTargets, 1, checkBoard, { delayMs: 1_500 }),
+  ]);
+  const results = [...otherResults, ...workableResults];
 
   const header = ["Company", "Provider", "Slug", "HTTP Status", "Total Open", "India/Remote Open"];
   const rows = results.map((r) => [
