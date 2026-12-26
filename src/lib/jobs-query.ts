@@ -1,6 +1,7 @@
 import { Prisma, type AtsProvider, type JobStatus, type WorkMode } from "@prisma/client";
 import { cache } from "react";
 import { z } from "zod";
+import { ATS_PROVIDERS } from "@/ingestion/types";
 import { computeJobPulseSignals, STALE_AGE_HOURS } from "@/lib/intelligence/pulse";
 import type { JobPulseDto } from "@/lib/intelligence/types";
 import { getPrisma } from "@/lib/prisma";
@@ -39,7 +40,7 @@ export const jobsFilterSchema = z
     ),
     provider: z.preprocess(
       (v) => (v === "" ? undefined : v),
-      z.enum(["GREENHOUSE", "LEVER", "ASHBY"]).optional(),
+      z.enum(ATS_PROVIDERS).optional(),
     ),
     skill: optionalTrimmedString(60),
     company: optionalTrimmedString(80),

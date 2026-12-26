@@ -6,7 +6,8 @@ export function Footer() {
       <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-6 text-xs text-[#5F6368] sm:flex-row sm:items-center sm:justify-between sm:px-6">
         <p>
           <span className="font-medium text-[#202124]">JobPulse</span> · Verified public ATS feeds
-          (Greenhouse, Lever, Ashby) · Zero fabricated listings
+          (Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Recruitee, Rippling, Breezy HR,
+          Pinpoint) · Zero fabricated listings
         </p>
         <div className="flex flex-wrap items-center gap-4">
           <Link href="/jobs" className="hover:text-[#1A73E8]">

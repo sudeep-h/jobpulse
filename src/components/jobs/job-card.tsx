@@ -35,6 +35,18 @@ function providerBadgeStyle(provider: string): string {
       return "bg-[#F3E8FD] text-[#7627BB]";
     case "ASHBY":
       return "bg-[#E8F0FE] text-[#1967D2]";
+    case "SMARTRECRUITERS":
+      return "bg-[#E4F7FB] text-[#007B83]";
+    case "WORKABLE":
+      return "bg-[#E6F4EA] text-[#0D652D]";
+    case "RECRUITEE":
+      return "bg-[#FCE8E6] text-[#C5221F]";
+    case "RIPPLING":
+      return "bg-[#FEF7E0] text-[#B06000]";
+    case "BREEZY":
+      return "bg-[#E8F0FE] text-[#174EA6]";
+    case "PINPOINT":
+      return "bg-[#F3E8FD] text-[#681DA8]";
     default:
       return "bg-[#F1F3F4] text-[#5F6368]";
   }

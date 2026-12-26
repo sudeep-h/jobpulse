@@ -1,13 +1,24 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { ashbyAdapter } from "@/ingestion/adapters/ashby";
+import { breezyAdapter } from "@/ingestion/adapters/breezy";
 import { greenhouseAdapter } from "@/ingestion/adapters/greenhouse";
 import { leverAdapter } from "@/ingestion/adapters/lever";
+import { pinpointAdapter } from "@/ingestion/adapters/pinpoint";
+import { recruiteeAdapter } from "@/ingestion/adapters/recruitee";
+import { ripplingAdapter } from "@/ingestion/adapters/rippling";
+import { smartRecruitersAdapter } from "@/ingestion/adapters/smartrecruiters";
+import { workableAdapter } from "@/ingestion/adapters/workable";
+import { mapWithConcurrency } from "@/ingestion/http";
 import { normalizeRawJob, normalizeTitleText } from "@/ingestion/normalizer";
-import type {
-  ATSAdapter,
-  JobSourceConfig,
-  NormalizedJobInput,
-  SupportedAtsProvider,
+import {
+  ATS_PROVIDERS,
+  type ATSAdapter,
+  type ExistingActiveJobSnapshot,
+  type FetchJobsResult,
+  type JobSourceConfig,
+  type NormalizedJobInput,
+  type RawATSJob,
+  type SupportedAtsProvider,
 } from "@/ingestion/types";
 import { buildAndPersistMarketSnapshot } from "@/lib/intelligence/snapshot-builder";
 import { logger } from "@/lib/logger";
@@ -25,7 +36,16 @@ const ADAPTERS: Record<SupportedAtsProvider, ATSAdapter> = {
   GREENHOUSE: greenhouseAdapter,
   LEVER: leverAdapter,
   ASHBY: ashbyAdapter,
+  SMARTRECRUITERS: smartRecruitersAdapter,
+  WORKABLE: workableAdapter,
+  RECRUITEE: recruiteeAdapter,
+  RIPPLING: ripplingAdapter,
+  BREEZY: breezyAdapter,
+  PINPOINT: pinpointAdapter,
 };
+
+const SUPPORTED_PROVIDER_SET = new Set<string>(ATS_PROVIDERS);
+const RUNNER_CONCURRENCY = 3;
 
 export interface ExistingJobRecord {
   id: string;
@@ -39,6 +59,8 @@ export interface ExistingJobRecord {
   locationRaw?: string;
   repostCount?: number;
   updatedAt?: Date;
+  publishedAt?: Date | null;
+  descriptionText?: string;
 }
 
 export interface ConservativeClosurePlan {
@@ -111,14 +133,60 @@ export interface IngestionRunnerOptions {
   prisma?: PrismaClient;
   adapters?: Partial<Record<SupportedAtsProvider, ATSAdapter>>;
   triggerSource?: string;
-  sourceFilter?: { provider?: SupportedAtsProvider; boardIdentifier?: string };
+  sourceFilter?: {
+    provider?: SupportedAtsProvider;
+    boardIdentifier?: string;
+    companySlug?: string;
+  };
+  concurrency?: number;
 }
 
 function toSupportedProvider(provider: string): SupportedAtsProvider | null {
-  if (provider === "GREENHOUSE" || provider === "LEVER" || provider === "ASHBY") {
-    return provider;
+  return SUPPORTED_PROVIDER_SET.has(provider) ? (provider as SupportedAtsProvider) : null;
+}
+
+function unwrapFetchResult(result: RawATSJob[] | FetchJobsResult): {
+  jobs: RawATSJob[];
+  unchangedExternalIds: string[];
+} {
+  if (Array.isArray(result)) {
+    return { jobs: result, unchangedExternalIds: [] };
   }
-  return null;
+  return {
+    jobs: result.jobs,
+    unchangedExternalIds: result.unchangedExternalIds ?? [],
+  };
+}
+
+/**
+ * Interleave sources across providers (round-robin) so concurrent workers
+ * spread traffic across different ATS hosts instead of bursting one provider.
+ */
+export function interleaveSourcesByProvider<T extends { provider: string }>(sources: T[]): T[] {
+  const buckets = new Map<string, T[]>();
+  for (const source of sources) {
+    const list = buckets.get(source.provider) ?? [];
+    list.push(source);
+    buckets.set(source.provider, list);
+  }
+
+  const queues = Array.from(buckets.values());
+  const interleaved: T[] = [];
+  let round = 0;
+
+  while (true) {
+    let added = false;
+    for (const queue of queues) {
+      if (round < queue.length) {
+        interleaved.push(queue[round]);
+        added = true;
+      }
+    }
+    if (!added) break;
+    round += 1;
+  }
+
+  return interleaved;
 }
 
 /**
@@ -169,8 +237,48 @@ export async function ingestSingleSource(
   let jobsFailed = 0;
 
   try {
-    const rawJobs = await adapter.fetchJobs(source);
-    jobsFetched = rawJobs.length;
+    // Load existing company jobs once for diff-first context, dedup, and repost detection
+    const existingCompanyJobs = (await prisma.job.findMany({
+      where: { companyId: source.companyId },
+      select: {
+        id: true,
+        jobSourceId: true,
+        externalId: true,
+        fingerprint: true,
+        contentHash: true,
+        status: true,
+        missingRunCount: true,
+        normalizedTitle: true,
+        locationRaw: true,
+        repostCount: true,
+        updatedAt: true,
+        publishedAt: true,
+        ...(adapter.supportsDiffFetch ? { descriptionText: true } : {}),
+      },
+    })) as ExistingJobRecord[];
+
+    const existingActiveJobs = new Map<string, ExistingActiveJobSnapshot>();
+    for (const row of existingCompanyJobs) {
+      if (row.jobSourceId === source.id && row.status === "ACTIVE") {
+        existingActiveJobs.set(row.externalId, {
+          externalId: row.externalId,
+          updatedAt: row.updatedAt ?? null,
+          publishedAt: row.publishedAt ?? null,
+          contentHash: row.contentHash,
+          hasDescription:
+            typeof row.descriptionText === "string"
+              ? row.descriptionText.trim().length > 0
+              : true,
+        });
+      }
+    }
+
+    const fetchOutput = unwrapFetchResult(
+      await adapter.fetchJobs(source, { existingActiveJobs }),
+    );
+    const rawJobs = fetchOutput.jobs;
+    const unchangedExternalIds = fetchOutput.unchangedExternalIds;
+    jobsFetched = rawJobs.length + unchangedExternalIds.length;
 
     const normalizedJobs: NormalizedJobInput[] = [];
     for (const raw of rawJobs) {
@@ -189,24 +297,6 @@ export async function ingestSingleSource(
     }
 
     const dedupedBatch = deduplicateNormalizedBatch(normalizedJobs);
-
-    // Load all existing company jobs once for fast O(1) primary + secondary dedup & repost detection
-    const existingCompanyJobs = await prisma.job.findMany({
-      where: { companyId: source.companyId },
-      select: {
-        id: true,
-        jobSourceId: true,
-        externalId: true,
-        fingerprint: true,
-        contentHash: true,
-        status: true,
-        missingRunCount: true,
-        normalizedTitle: true,
-        locationRaw: true,
-        repostCount: true,
-        updatedAt: true,
-      },
-    });
 
     const bySourceExternal = new Map<string, ExistingJobRecord>();
     const byFingerprint = new Map<string, ExistingJobRecord>();
@@ -307,6 +397,17 @@ export async function ingestSingleSource(
       }
     }
 
+    // Mark unchanged active jobs (detail fetch skipped via diff-first contract)
+    // as seen so lastSeenAt/lastVerifiedAt refresh without overwriting content/skills.
+    for (const unchangedExternalId of unchangedExternalIds) {
+      const existing = bySourceExternal.get(unchangedExternalId);
+      if (!existing || seenJobIds.has(existing.id)) {
+        continue;
+      }
+      seenJobIds.add(existing.id);
+      toTouchIds.push(existing.id);
+    }
+
     // 1. Bulk insert brand new jobs + skills
     if (toInsert.length > 0) {
       const insertedRows = await prisma.job.createManyAndReturn({
@@ -388,6 +489,7 @@ export async function ingestSingleSource(
         data: {
           lastSeenAt: startedAt,
           lastVerifiedAt: startedAt,
+          missingRunCount: 0,
         },
       });
     }
@@ -692,6 +794,9 @@ export async function runAllIngestion(
       ...(options.sourceFilter?.boardIdentifier
         ? { boardIdentifier: options.sourceFilter.boardIdentifier }
         : {}),
+      ...(options.sourceFilter?.companySlug
+        ? { company: { slug: options.sourceFilter.companySlug } }
+        : {}),
     },
     include: {
       company: {
@@ -701,33 +806,38 @@ export async function runAllIngestion(
     orderBy: [{ provider: "asc" }, { boardIdentifier: "asc" }],
   });
 
-  const results: SourceIngestionResult[] = [];
-  for (const source of sources) {
-    const provider = toSupportedProvider(source.provider);
-    if (!provider) {
-      continue;
-    }
-    const adapter = adapters[provider];
-    if (!adapter) {
-      continue;
-    }
+  const runnableSources = interleaveSourcesByProvider(
+    sources
+      .map((source) => {
+        const provider = toSupportedProvider(source.provider);
+        if (!provider) return null;
+        const adapter = adapters[provider];
+        if (!adapter) return null;
+        return { source, provider, adapter };
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null),
+  );
 
-    const result = await ingestSingleSource(
-      prisma,
-      {
-        id: source.id,
-        companyId: source.companyId,
-        companyName: source.company.name,
-        provider,
-        boardIdentifier: source.boardIdentifier,
-        feedUrl: source.feedUrl,
-        careersUrl: source.company.careersUrl,
-      },
-      adapter,
-      triggerSource,
-    );
-    results.push(result);
-  }
+  const concurrency = Math.max(1, Math.min(options.concurrency ?? RUNNER_CONCURRENCY, 3));
+  const results = await mapWithConcurrency(
+    runnableSources,
+    concurrency,
+    async ({ source, provider, adapter }) =>
+      ingestSingleSource(
+        prisma,
+        {
+          id: source.id,
+          companyId: source.companyId,
+          companyName: source.company.name,
+          provider,
+          boardIdentifier: source.boardIdentifier,
+          feedUrl: source.feedUrl,
+          careersUrl: source.company.careersUrl,
+        },
+        adapter,
+        triggerSource,
+      ),
+  );
 
   const totalClosed = results.reduce((sum, r) => sum + r.jobsClosed, 0);
   await recordAggregateSnapshot(prisma, totalClosed);

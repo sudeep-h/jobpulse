@@ -85,6 +85,18 @@ export function formatProviderLabel(provider: string): string {
       return "Lever";
     case "ASHBY":
       return "Ashby";
+    case "SMARTRECRUITERS":
+      return "SmartRecruiters";
+    case "WORKABLE":
+      return "Workable";
+    case "RECRUITEE":
+      return "Recruitee";
+    case "RIPPLING":
+      return "Rippling";
+    case "BREEZY":
+      return "Breezy HR";
+    case "PINPOINT":
+      return "Pinpoint";
     default:
       return provider;
   }
