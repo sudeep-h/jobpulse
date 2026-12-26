@@ -9,6 +9,7 @@
     "start": "next start",
     "lint": "eslint",
     "ingest": "tsx src/ingestion/cli.ts",
+    "verify:boards": "tsx scripts/verify-ats-boards.ts",
     "test": "vitest run"
   },
   "dependencies": {

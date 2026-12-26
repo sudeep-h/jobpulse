@@ -1,6 +1,16 @@
 import { z } from "zod";
 
-export const ATS_PROVIDERS = ["GREENHOUSE", "LEVER", "ASHBY"] as const;
+export const ATS_PROVIDERS = [
+  "GREENHOUSE",
+  "LEVER",
+  "ASHBY",
+  "SMARTRECRUITERS",
+  "WORKABLE",
+  "RECRUITEE",
+  "RIPPLING",
+  "BREEZY",
+  "PINPOINT",
+] as const;
 export type SupportedAtsProvider = (typeof ATS_PROVIDERS)[number];
 
 export const WORK_MODES = ["REMOTE", "HYBRID", "ONSITE", "UNKNOWN"] as const;
@@ -49,9 +59,35 @@ export interface RawATSJob {
   salaryInterval?: string | null;
 }
 
+export interface ExistingActiveJobSnapshot {
+  externalId: string;
+  updatedAt: Date | null;
+  publishedAt: Date | null;
+  contentHash: string;
+  hasDescription: boolean;
+}
+
+export interface FetchJobsContext {
+  existingActiveJobs: Map<string, ExistingActiveJobSnapshot>;
+}
+
+export interface FetchJobsResult {
+  jobs: RawATSJob[];
+  /**
+   * External IDs present in the latest complete summary/list response whose
+   * per-job detail fetch was skipped because they are unchanged and active.
+   */
+  unchangedExternalIds?: string[];
+}
+
 export interface ATSAdapter {
   readonly provider: SupportedAtsProvider;
-  fetchJobs(source: JobSourceConfig): Promise<RawATSJob[]>;
+  /** True when the adapter fetches per-job detail endpoints and benefits from diff-first context. */
+  readonly supportsDiffFetch?: boolean;
+  fetchJobs(
+    source: JobSourceConfig,
+    context?: FetchJobsContext,
+  ): Promise<RawATSJob[] | FetchJobsResult>;
 }
 
 export const extractedSkillSchema = z.object({

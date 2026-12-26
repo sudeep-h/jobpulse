@@ -2,10 +2,13 @@ import { timingSafeEqual } from "node:crypto";
 import { revalidateTag } from "next/cache";
 import { connection, NextResponse } from "next/server";
 import { runAllIngestion } from "@/ingestion/runner";
+import { ATS_PROVIDERS, type SupportedAtsProvider } from "@/ingestion/types";
 import { getCronEnv } from "@/lib/env";
-import { UnauthorizedError, withErrorHandler } from "@/lib/errors";
+import { BadRequestError, UnauthorizedError, withErrorHandler } from "@/lib/errors";
 import { MARKET_INTELLIGENCE_CACHE_TAG } from "@/lib/intelligence/service";
 import { logger } from "@/lib/logger";
+
+const SUPPORTED_PROVIDER_SET = new Set<string>(ATS_PROVIDERS);
 
 function verifyBearerToken(authHeader: string | null, expectedSecret: string): boolean {
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -30,8 +33,35 @@ export const POST = withErrorHandler(async (request) => {
     throw new UnauthorizedError("Invalid or missing cron authorization token");
   }
 
-  logger.info("Starting scheduled cron ingestion run");
-  const summary = await runAllIngestion({ triggerSource: "cron_api" });
+  const { searchParams } = new URL(request.url);
+  const rawProvider = searchParams.get("provider")?.trim().toUpperCase();
+  const companySlug = searchParams.get("companySlug")?.trim() || undefined;
+
+  let provider: SupportedAtsProvider | undefined;
+  if (rawProvider) {
+    if (!SUPPORTED_PROVIDER_SET.has(rawProvider)) {
+      throw new BadRequestError(
+        `Unsupported provider "${rawProvider}". Expected one of: ${ATS_PROVIDERS.join(", ")}`,
+      );
+    }
+    provider = rawProvider as SupportedAtsProvider;
+  }
+
+  logger.info("Starting scheduled cron ingestion run", {
+    provider: provider ?? "ALL",
+    companySlug: companySlug ?? null,
+  });
+
+  const summary = await runAllIngestion({
+    triggerSource: "cron_api",
+    sourceFilter:
+      provider || companySlug
+        ? {
+            ...(provider ? { provider } : {}),
+            ...(companySlug ? { companySlug } : {}),
+          }
+        : undefined,
+  });
   revalidateTag(MARKET_INTELLIGENCE_CACHE_TAG, "max");
 
   return NextResponse.json(summary, {
