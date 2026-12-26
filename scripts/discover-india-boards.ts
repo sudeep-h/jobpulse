@@ -456,24 +456,21 @@ async function main() {
   const grouped = selectTopBoardsPerProvider(rows, opts.limitPerProvider, opts.providers);
 
   const discovered: DiscoveredBoard[] = [];
-  const summaryRows: Array<{
-    provider: string;
-    scanned: number;
-    qualified: number;
-    indiaRoles: number;
-    stoppedEarly429: boolean;
-  }> = [];
 
-  for (const provider of opts.providers) {
+  const scanProvider = async (provider: SupportedAtsProvider) => {
     const candidates = grouped.get(provider) ?? [];
     const isWorkable = provider === "WORKABLE";
     const concurrency = isWorkable ? 1 : 3;
     const delayMs = isWorkable ? WORKABLE_DELAY_MS : NON_WORKABLE_DELAY_MS;
+    const startedMs = Date.now();
     let consecutive429 = 0;
     let stoppedEarly429 = false;
     let scanned = 0;
     let qualified = 0;
     let indiaRoles = 0;
+    const providerHits: DiscoveredBoard[] = [];
+
+    console.log(`[${provider}] Scanning ${candidates.length} candidate boards (concurrency=${concurrency}, delay=${delayMs}ms)...`);
 
     if (isWorkable) {
       for (let i = 0; i < candidates.length; i += 1) {
@@ -491,7 +488,7 @@ async function main() {
         }
         consecutive429 = 0;
         if (res.ok && res.indiaOpen >= opts.minIndiaJobs) {
-          discovered.push({
+          providerHits.push({
             row: candidates[i],
             totalOpen: res.totalOpen,
             indiaOpen: res.indiaOpen,
@@ -519,7 +516,7 @@ async function main() {
           }
           consecutive429 = 0;
           if (res.ok && res.indiaOpen >= opts.minIndiaJobs) {
-            discovered.push({
+            providerHits.push({
               row,
               totalOpen: res.totalOpen,
               indiaOpen: res.indiaOpen,
@@ -533,7 +530,18 @@ async function main() {
       );
     }
 
-    summaryRows.push({ provider, scanned, qualified, indiaRoles, stoppedEarly429 });
+    const elapsedSec = ((Date.now() - startedMs) / 1000).toFixed(1);
+    console.log(
+      `[${provider}] Done in ${elapsedSec}s: scanned=${scanned}, qualified=${qualified}, indiaRoles=${indiaRoles}${stoppedEarly429 ? " (stopped early: 429)" : ""}`,
+    );
+
+    return { providerHits, summary: { provider, scanned, qualified, indiaRoles, stoppedEarly429 } };
+  };
+
+  const providerOutcomes = await Promise.all(opts.providers.map((provider) => scanProvider(provider)));
+  const summaryRows = providerOutcomes.map((o) => o.summary);
+  for (const outcome of providerOutcomes) {
+    discovered.push(...outcome.providerHits);
   }
 
   console.log("\n=== Discovery Summary ===");
