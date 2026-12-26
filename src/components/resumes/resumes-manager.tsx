@@ -1,10 +1,14 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ResumeUploadCard } from "@/components/resumes/resume-upload-card";
 import { ResumeVersionCard } from "@/components/resumes/resume-version-card";
-import type { ResumeVersionSummary } from "@/lib/resume-types";
+import {
+  MAX_RESUMES_PER_USER,
+  type ResumeVersionSummary,
+} from "@/lib/resume-types";
 
 interface ResumesManagerProps {
   initialResumes: ResumeVersionSummary[];
@@ -27,6 +31,8 @@ export function ResumesManager({ initialResumes, r2Configured }: ResumesManagerP
     type: "success" | "error";
     message: string;
   } | null>(null);
+
+  const defaultResume = resumes.find((item) => item.isDefault) ?? null;
 
   const handleUploaded = (created: ResumeVersionSummary) => {
     setResumes((prev) => {
@@ -81,7 +87,7 @@ export function ResumesManager({ initialResumes, r2Configured }: ResumesManagerP
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {banner && (
         <div
           role={banner.type === "error" ? "alert" : "status"}
@@ -101,36 +107,53 @@ export function ResumesManager({ initialResumes, r2Configured }: ResumesManagerP
         onUploaded={handleUploaded}
       />
 
-      <section className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold text-[#202124]">Saved Resume Versions</h2>
-          <p className="text-xs text-[#5F6368]">
-            Signed downloads expire in 5 minutes · Experience skills highlighted in blue
+      {/* Summary Bar Matching Jobs Discovery Strip */}
+      <div className="flex flex-col gap-1.5 px-0.5 text-xs text-[#5F6368] sm:flex-row sm:items-center sm:justify-between">
+        <p>
+          Showing{" "}
+          <span className="font-semibold text-[#202124]">{resumes.length}</span> of{" "}
+          {MAX_RESUMES_PER_USER} saved resume versions · Experience skills highlighted
+          in green
+        </p>
+
+        {defaultResume ? (
+          <span>
+            Active for job matching:{" "}
+            <Link
+              href="/jobs?sort=match"
+              className="font-medium text-[#1A73E8] hover:underline"
+            >
+              {defaultResume.label} →
+            </Link>
+          </span>
+        ) : (
+          <span>Signed downloads expire in 5 minutes</span>
+        )}
+      </div>
+
+      {resumes.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-[#DADCE0] bg-white p-10 text-center">
+          <p className="text-base font-semibold text-[#202124]">
+            No resumes uploaded yet
+          </p>
+          <p className="mx-auto mt-1.5 max-w-md text-xs text-[#5F6368]">
+            Upload your first PDF or DOCX resume above to extract canonical IT skills and
+            unlock deterministic match scoring across verified jobs.
           </p>
         </div>
-
-        {resumes.length === 0 ? (
-          <div className="rounded-2xl border border-[#DADCE0] bg-white p-10 text-center">
-            <p className="text-sm font-medium text-[#202124]">No resumes uploaded yet</p>
-            <p className="mt-1 text-xs text-[#5F6368]">
-              Upload your first PDF or DOCX resume above to extract canonical IT skills and prepare
-              for deterministic job matching.
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {resumes.map((resume) => (
-              <ResumeVersionCard
-                key={resume.id}
-                resume={resume}
-                onUpdated={handleUpdated}
-                onDeleted={handleDeleted}
-                onError={(message) => setBanner({ type: "error", message })}
-              />
-            ))}
-          </div>
-        )}
-      </section>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {resumes.map((resume) => (
+            <ResumeVersionCard
+              key={resume.id}
+              resume={resume}
+              onUpdated={handleUpdated}
+              onDeleted={handleDeleted}
+              onError={(message) => setBanner({ type: "error", message })}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

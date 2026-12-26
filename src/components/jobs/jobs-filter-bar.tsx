@@ -25,6 +25,9 @@ const FILTER_LABELS: Record<string, string> = {
   provider: "ATS",
 };
 
+const SELECT_CLASS =
+  "rounded-lg border border-[#DADCE0] bg-white px-3 py-1.5 text-xs font-medium text-[#202124] focus:border-[#1A73E8] focus:outline-none hover:bg-[#F8F9FA]";
+
 export function JobsFilterBar({
   facets,
   basePath,
@@ -39,7 +42,6 @@ export function JobsFilterBar({
   const inputRef = useRef<HTMLInputElement>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Sync DOM input value when URL changes externally (back/forward or chip removal)
   useEffect(() => {
     if (inputRef.current && document.activeElement !== inputRef.current) {
       inputRef.current.value = urlQuery;
@@ -85,7 +87,6 @@ export function JobsFilterBar({
     } else {
       next.set(key, value);
     }
-    // Always reset pagination to page 1 when any filter or sort changes
     next.delete("page");
     const qs = next.toString();
     router.replace(qs ? `${targetPath}?${qs}` : targetPath, { scroll: false });
@@ -121,12 +122,96 @@ export function JobsFilterBar({
   return (
     <section
       aria-label="Search and filter jobs"
-      className="rounded-2xl border border-[#DADCE0] bg-white p-5 space-y-4"
+      className="rounded-2xl border border-[#DADCE0] bg-white p-4 space-y-3"
     >
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
-        <div className="relative md:col-span-5">
+      {/* Primary Dropdown Strip + Right-Aligned Sort */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Filter by location"
+            value={searchParams.get("location") ?? ""}
+            onChange={(e) => updateParam("location", e.target.value)}
+            className={SELECT_CLASS}
+          >
+            <option value="">All Locations</option>
+            {facets.locations.map((loc) => (
+              <option key={loc.value} value={loc.value}>
+                {loc.value} ({loc.count})
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by work mode"
+            value={searchParams.get("workMode") ?? ""}
+            onChange={(e) => updateParam("workMode", e.target.value)}
+            className={SELECT_CLASS}
+          >
+            <option value="">All Work Modes</option>
+            <option value="REMOTE">Remote</option>
+            <option value="HYBRID">Hybrid</option>
+            <option value="ONSITE">Onsite</option>
+          </select>
+
+          <select
+            aria-label="Filter by experience"
+            value={searchParams.get("experience") ?? ""}
+            onChange={(e) => updateParam("experience", e.target.value)}
+            className={SELECT_CLASS}
+          >
+            <option value="">All Experience</option>
+            <option value="0-2">0–2 years</option>
+            <option value="2-5">2–5 years</option>
+            <option value="5-8">5–8 years</option>
+            <option value="8+">8+ years</option>
+          </select>
+
+          <select
+            aria-label="Filter by ATS source"
+            value={searchParams.get("provider") ?? ""}
+            onChange={(e) => updateParam("provider", e.target.value)}
+            className={SELECT_CLASS}
+          >
+            <option value="">All ATS Sources</option>
+            <option value="GREENHOUSE">Greenhouse</option>
+            <option value="LEVER">Lever</option>
+            <option value="ASHBY">Ashby</option>
+          </select>
+
+          <select
+            aria-label="Filter by region"
+            value={searchParams.get("country") ?? ""}
+            onChange={(e) => updateParam("country", e.target.value)}
+            className={SELECT_CLASS}
+          >
+            <option value="">All Regions</option>
+            <option value="India">India Only</option>
+            <option value="United States">United States</option>
+            <option value="Global">Global / Remote</option>
+          </select>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="text-xs font-medium text-[#5F6368]">Sort by:</span>
+          <select
+            aria-label="Sort jobs"
+            value={searchParams.get("sort") ?? "newest"}
+            onChange={(e) => updateParam("sort", e.target.value)}
+            className={SELECT_CLASS}
+          >
+            <option value="newest">Newest</option>
+            <option value="match">Best Resume Match</option>
+            <option value="verified">Recently Verified</option>
+            <option value="company">Company A–Z</option>
+          </select>
+        </div>
+      </div>
+
+      {/* Secondary Search, Company/Skill Facets & ATS Pulse Toggles */}
+      <div className="flex flex-wrap items-center gap-2 border-t border-[#F1F3F4] pt-3">
+        <div className="relative min-w-[220px] flex-1">
           <svg
-            className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5F6368]"
+            className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#5F6368]"
             fill="none"
             viewBox="0 0 24 24"
             stroke="currentColor"
@@ -143,69 +228,18 @@ export function JobsFilterBar({
             type="search"
             defaultValue={urlQuery}
             onChange={(e) => handleSearchChange(e.target.value)}
-            placeholder="Search title, company, location, or skill..."
+            placeholder="Search roles, skills (React, Go), or companies..."
             aria-label="Search jobs"
-            className="w-full rounded-full border border-[#DADCE0] bg-[#F8F9FA] py-2.5 pl-10 pr-4 text-sm text-[#202124] placeholder:text-[#5F6368] focus:border-[#1A73E8] focus:bg-white focus:outline-none"
+            className="w-full rounded-lg border border-[#DADCE0] bg-[#F8F9FA] py-1.5 pl-8 pr-3 text-xs text-[#202124] placeholder:text-[#5F6368] focus:border-[#1A73E8] focus:bg-white focus:outline-none"
           />
         </div>
-
-        <select
-          aria-label="Filter by region"
-          value={searchParams.get("country") ?? ""}
-          onChange={(e) => updateParam("country", e.target.value)}
-          className="rounded-xl border border-[#DADCE0] bg-white px-3 py-2 text-sm text-[#202124] focus:border-[#1A73E8] focus:outline-none md:col-span-2"
-        >
-          <option value="">All Regions</option>
-          <option value="India">India Only</option>
-          <option value="United States">United States</option>
-          <option value="Global">Global / Remote</option>
-        </select>
-
-        <select
-          aria-label="Filter by location"
-          value={searchParams.get("location") ?? ""}
-          onChange={(e) => updateParam("location", e.target.value)}
-          className="rounded-xl border border-[#DADCE0] bg-white px-3 py-2 text-sm text-[#202124] focus:border-[#1A73E8] focus:outline-none md:col-span-3"
-        >
-          <option value="">All Cities</option>
-          {facets.locations.map((loc) => (
-            <option key={loc.value} value={loc.value}>
-              {loc.value} ({loc.count})
-            </option>
-          ))}
-        </select>
-
-        <select
-          aria-label="Sort jobs"
-          value={searchParams.get("sort") ?? "newest"}
-          onChange={(e) => updateParam("sort", e.target.value)}
-          className="rounded-xl border border-[#DADCE0] bg-white px-3 py-2 text-sm text-[#202124] focus:border-[#1A73E8] focus:outline-none md:col-span-2"
-        >
-          <option value="newest">Sort: Newest</option>
-          <option value="verified">Sort: Recently Verified</option>
-          <option value="company">Sort: Company A–Z</option>
-        </select>
-      </div>
-
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
-        <select
-          aria-label="Filter by work mode"
-          value={searchParams.get("workMode") ?? ""}
-          onChange={(e) => updateParam("workMode", e.target.value)}
-          className="rounded-xl border border-[#DADCE0] bg-white px-3 py-2 text-sm text-[#202124] focus:border-[#1A73E8] focus:outline-none"
-        >
-          <option value="">Any Work Mode</option>
-          <option value="REMOTE">Remote</option>
-          <option value="HYBRID">Hybrid</option>
-          <option value="ONSITE">Onsite</option>
-        </select>
 
         {!hideCompanyFilter && (
           <select
             aria-label="Filter by company"
             value={searchParams.get("company") ?? ""}
             onChange={(e) => updateParam("company", e.target.value)}
-            className="rounded-xl border border-[#DADCE0] bg-white px-3 py-2 text-sm text-[#202124] focus:border-[#1A73E8] focus:outline-none"
+            className={SELECT_CLASS}
           >
             <option value="">All Companies</option>
             {facets.companies.map((c) => (
@@ -220,7 +254,7 @@ export function JobsFilterBar({
           aria-label="Filter by skill"
           value={searchParams.get("skill") ?? ""}
           onChange={(e) => updateParam("skill", e.target.value)}
-          className="rounded-xl border border-[#DADCE0] bg-white px-3 py-2 text-sm text-[#202124] focus:border-[#1A73E8] focus:outline-none"
+          className={SELECT_CLASS}
         >
           <option value="">All Skills</option>
           {facets.skills.map((s) => (
@@ -231,44 +265,27 @@ export function JobsFilterBar({
         </select>
 
         <select
-          aria-label="Filter by experience"
-          value={searchParams.get("experience") ?? ""}
-          onChange={(e) => updateParam("experience", e.target.value)}
-          className="rounded-xl border border-[#DADCE0] bg-white px-3 py-2 text-sm text-[#202124] focus:border-[#1A73E8] focus:outline-none"
-        >
-          <option value="">Any Experience</option>
-          <option value="0-2">0–2 years</option>
-          <option value="2-5">2–5 years</option>
-          <option value="5-8">5–8 years</option>
-          <option value="8+">8+ years</option>
-        </select>
-
-        <select
           aria-label="Filter by posted date"
           value={searchParams.get("datePosted") ?? ""}
           onChange={(e) => updateParam("datePosted", e.target.value)}
-          className="rounded-xl border border-[#DADCE0] bg-white px-3 py-2 text-sm text-[#202124] focus:border-[#1A73E8] focus:outline-none"
+          className={SELECT_CLASS}
         >
           <option value="">Any Date</option>
-          <option value="24h">Last 24 hours</option>
-          <option value="7d">Last 7 days</option>
-          <option value="30d">Last 30 days</option>
+          <option value="24h">Last 24h</option>
+          <option value="7d">Last 7d</option>
+          <option value="30d">Last 30d</option>
         </select>
 
-        <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[#DADCE0] bg-[#F8F9FA] px-3 py-2 text-sm text-[#202124] hover:bg-[#F1F3F4]">
+        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#DADCE0] bg-[#F8F9FA] px-2.5 py-1.5 text-xs font-medium text-[#3C4043] hover:bg-[#F1F3F4]">
           <input
             type="checkbox"
             checked={searchParams.get("hasSalary") === "true"}
             onChange={(e) => updateParam("hasSalary", e.target.checked)}
-            className="h-4 w-4 rounded border-[#DADCE0] accent-[#1A73E8]"
+            className="h-3.5 w-3.5 rounded border-[#DADCE0] accent-[#1A73E8]"
           />
           <span>Disclosed salary</span>
         </label>
-      </div>
 
-      {/* ATS Pulse Quick Filter Toggles */}
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium text-[#5F6368]">ATS Pulse:</span>
         <button
           type="button"
           onClick={() =>
@@ -277,9 +294,9 @@ export function JobsFilterBar({
               searchParams.get("freshness") === "6h" ? null : "6h",
             )
           }
-          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+          className={`inline-flex cursor-pointer items-center rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
             searchParams.get("freshness") === "6h"
-              ? "border-[#137333] bg-[#E6F4EA] text-[#137333]"
+              ? "border-[#CEEAD6] bg-[#E6F4EA] text-[#137333]"
               : "border-[#DADCE0] bg-white text-[#3C4043] hover:bg-[#F1F3F4]"
           }`}
         >
@@ -294,9 +311,9 @@ export function JobsFilterBar({
               searchParams.get("hideGhostRisk") !== "true",
             )
           }
-          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+          className={`inline-flex cursor-pointer items-center rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
             searchParams.get("hideGhostRisk") === "true"
-              ? "border-[#1A73E8] bg-[#E8F0FE] text-[#1967D2]"
+              ? "border-[#AECBFA] bg-[#E8F0FE] text-[#1967D2]"
               : "border-[#DADCE0] bg-white text-[#3C4043] hover:bg-[#F1F3F4]"
           }`}
         >
@@ -305,7 +322,7 @@ export function JobsFilterBar({
       </div>
 
       {activeChips.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 pt-1">
+        <div className="flex flex-wrap items-center gap-2 pt-0.5">
           {activeChips.map((chip) => (
             <button
               key={`${chip.key}-${chip.value}`}

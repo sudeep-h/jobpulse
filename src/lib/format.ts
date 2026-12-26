@@ -18,6 +18,24 @@ export function formatRelativeFreshness(isoDate: string | null, now = new Date()
   return `Verified ${diffDays}d ago`;
 }
 
+/** Format a posting timestamp as a compact relative string (e.g. `2d ago`, `6h ago`). */
+export function formatRelativePosted(isoDate: string | null, now = new Date()): string | null {
+  if (!isoDate) return null;
+  const parsed = new Date(isoDate);
+  if (Number.isNaN(parsed.getTime())) return null;
+
+  const diffMs = Math.max(0, now.getTime() - parsed.getTime());
+  const diffMins = Math.floor(diffMs / 60_000);
+  if (diffMins < 1) return "Just now";
+  if (diffMins < 60) return `${diffMins}m ago`;
+
+  const diffHours = Math.floor(diffMins / 60);
+  if (diffHours < 24) return `${diffHours}h ago`;
+
+  const diffDays = Math.floor(diffHours / 24);
+  return `${diffDays}d ago`;
+}
+
 /** Format an optional ISO date string cleanly without fabricating missing dates. */
 export function formatPostedDate(isoDate: string | null): string | null {
   if (!isoDate) return null;
@@ -57,6 +75,43 @@ export function formatDisclosedSalary(job: {
     : "";
 
   return `${currency} ${range}${interval}`.trim();
+}
+
+/** Format disclosed salary compactly for job cards (e.g. `₹12–18 LPA` for annual INR). */
+export function formatCompactDisclosedSalary(job: {
+  salaryMin: number | null;
+  salaryMax: number | null;
+  salaryCurrency: string | null;
+  salaryInterval: string | null;
+}): string | null {
+  if (job.salaryMin === null && job.salaryMax === null) {
+    return null;
+  }
+
+  const isAnnualInr =
+    job.salaryCurrency?.toUpperCase() === "INR" &&
+    (!job.salaryInterval ||
+      job.salaryInterval.toUpperCase() === "YEAR" ||
+      job.salaryInterval.toUpperCase() === "YEARLY" ||
+      job.salaryInterval.toUpperCase() === "ANNUAL");
+
+  if (isAnnualInr) {
+    const min = job.salaryMin;
+    const max = job.salaryMax;
+    const toLpa = (val: number) => {
+      const lpa = val / 100_000;
+      return Number.isInteger(lpa) ? String(lpa) : lpa.toFixed(1).replace(/\.0$/, "");
+    };
+    if ((min === null || min >= 100_000) && (max === null || max >= 100_000)) {
+      if (min !== null && max !== null) {
+        return `₹${toLpa(min)}–${toLpa(max)} LPA`;
+      }
+      if (min !== null) return `From ₹${toLpa(min)} LPA`;
+      if (max !== null) return `Up to ₹${toLpa(max)} LPA`;
+    }
+  }
+
+  return formatDisclosedSalary(job);
 }
 
 /** Format experience requirement only when explicitly present in ATS data. */

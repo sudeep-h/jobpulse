@@ -368,12 +368,13 @@ async function JobDetailContent({ paramsPromise }: { paramsPromise: Promise<{ id
               View all openings →
             </Link>
           </div>
-          <div className="space-y-3">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             {job.relatedJobs.map((related) => (
               <JobCard
                 key={related.id}
                 job={related}
                 matchSummary={relatedMatchBadges[related.id]}
+                isSignedIn={isSignedIn}
               />
             ))}
           </div>
